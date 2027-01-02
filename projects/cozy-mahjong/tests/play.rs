@@ -476,3 +476,30 @@ fn casual_kongs_from_a_discard_are_paid_by_the_discarder() {
     play(&mut h, 1, KONG);
     assert_eq!(h.chips, [-3, 3, 0, 0]);
 }
+
+#[test]
+fn the_third_dragon_payer_covers_four_kongs_too() {
+    let hands = ["RGB 1199s 9p 88m WN 3m 6p", "RRR GGG BBB 222m 5p", JUNK2, "358m 369p 147s SW 66s"];
+    let mut h = stack(Rules::CLASSIC, hands, "8s 8s 9s 8m 7m 7m 6m 6m 5m 2m 5m 4s 4s 5p", "3p 4p 7p 9m");
+    let pass_until = |h: &mut Hand, seat: usize| {
+        while h.to_move() != seat || h.phase != Phase::Turn {
+            let (s, a) = (h.to_move(), if h.phase == Phase::Turn { h.drawn } else { PASS });
+            play(h, s, a);
+        }
+    };
+    for (feed, out) in [("R", "3p"), ("G", "4p"), ("B", "7p")] {
+        pass_until(&mut h, 0);
+        play(&mut h, 0, tile(feed));
+        play(&mut h, 1, KONG);
+        play(&mut h, 1, tile(out));
+    }
+    assert_eq!(h.liability(1), Some(0));
+    pass_until(&mut h, 1);
+    play(&mut h, 1, CONCEALED_KONG + tile("2m"));
+    play(&mut h, 1, tile("9m"));
+    pass_until(&mut h, 1);
+    play(&mut h, 1, SELF_DRAW);
+    let w = *h.wins().next().unwrap();
+    assert!(w.score.has(Item::AllKongs));
+    assert_eq!((w.liable, w.pays[2], w.pays[3]), (0, 0, 0));
+}

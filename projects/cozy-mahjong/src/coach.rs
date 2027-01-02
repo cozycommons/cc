@@ -129,7 +129,7 @@ pub fn action_text(h: &Hand, action: Action) -> (String, String) {
     }
 }
 
-pub fn name_plan(r: &Route, min_faan: u8) -> Plan {
+pub fn name_plan(r: &Route, rules: &Rules) -> Plan {
     let suit = (r.suits.count_ones() == 1).then(|| r.suits.trailing_zeros() as usize);
     let (mut en, mut zh) = match r.kind {
         Kind::SevenPairs => ("Seven Pairs".into(), "七對子".into()),
@@ -153,7 +153,7 @@ pub fn name_plan(r: &Route, min_faan: u8) -> Plan {
         let names: Vec<String> = (0..7).filter(|i| r.forced >> i & 1 == 1).map(|i| name_en(EAST + i)).collect();
         en += &format!(" with {}", names.join(" and "));
     }
-    Plan { en, zh, faan: r.faan, legal: r.faan >= min_faan }
+    Plan { en, zh, faan: r.faan.min(rules.max_faan), legal: r.faan >= rules.min_faan }
 }
 
 /// The hand, melds and discard that an action leads to. Claims continue with the planner's best discard.
@@ -416,9 +416,10 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
     let best = estimates[0].value;
 
     let mut moves: Vec<Move> = Vec::with_capacity(legal.len());
-    for (i, &action) in legal.iter().enumerate() {
-        let e = estimates.iter().find(|e| e.action == action).expect("every move is played");
-        let aim = after[i].as_ref();
+    // Best first, as the playouts ranked them.
+    for e in &estimates {
+        let action = e.action;
+        let aim = after[legal.iter().position(|&a| a == action).expect("only legal moves are played")].as_ref();
         moves.push(Move {
             action,
             grade: Grade::of((best - e.value) / unit),
@@ -426,7 +427,7 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
             win_pct: odds(e.wins, wins_seen, e.worlds),
             deal_in_pct: odds(e.deal_ins, deal_ins_seen, e.worlds),
             before: before(action, aim),
-            goal: aim.filter(|a| a.follows).map(|a| name_plan(&a.route, h.rules.min_faan)),
+            goal: aim.filter(|a| a.follows).map(|a| name_plan(&a.route, &h.rules)),
             after: aim.map_or(Some(0), Aim::away),
             // Drawing the tile back would only undo the discard.
             improves: aim.map(Aim::improves).unwrap_or_default().into_iter().filter(|&(t, _)| t != action).collect(),
@@ -436,11 +437,11 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
             why: String::new(),
         });
     }
-    moves.sort_by(|a, b| b.ev.total_cmp(&a.ev));
-    // Between moves that earn the same, teach the one that does not step back.
+    // Between moves that earn the same and were played to the end, teach the one that does not step back.
+    let finalists = estimates.iter().take_while(|e| e.worlds == estimates[0].worlds).count();
     let back = |m: &Move| m.after.unwrap_or(FAR) > m.before.unwrap_or(FAR);
     if back(&moves[0]) {
-        if let Some(i) = moves.iter().position(|m| m.grade == Grade::Best && !back(m)) {
+        if let Some(i) = moves[..finalists].iter().position(|m| m.grade == Grade::Best && !back(m)) {
             moves[..=i].rotate_right(1);
         }
     }
@@ -472,7 +473,7 @@ fn plan_after(h: &Hand, seat: usize, legal: &[Action], after: &[Option<Aim>], ac
         let score = if action == FLOWER_WIN { flower_win(h.flowers[seat], &h.rules) } else { h.score_now(seat, action == SELF_DRAW).unwrap() };
         return Plan { en, zh, faan: score.faan, legal: true };
     };
-    name_plan(&aim.route, h.rules.min_faan)
+    name_plan(&aim.route, &h.rules)
 }
 
 fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan, others_ready: bool) -> (Vec<(&'static str, String)>, String) {

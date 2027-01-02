@@ -123,7 +123,7 @@ impl Outlook {
             wanted.push(all);
         }
         for (suits, honors, faan) in
-            [(7, true, 0), (1, true, 3), (2, true, 3), (4, true, 3), (1, false, 7), (2, false, 7), (4, false, 7), (0, true, 10)]
+            [(7, true, 0), (1, true, 3), (2, true, 3), (4, true, 3), (1, false, 7), (2, false, 7), (4, false, 7), (0, true, 0)]
         {
             if self.meld_suits & !suits != 0 || self.meld_honors && !honors {
                 continue;
@@ -142,6 +142,8 @@ impl Outlook {
                         continue;
                     }
                     let faan = base + faan + style_faan + self.honor_value(self.honor_melds | forced);
+                    // All Honors is a limit hand: 10 faan instead of the sum, unless the sum is higher.
+                    let faan = if suits == 0 { faan.max(10) } else { faan };
                     out.push(Route { kind: Kind::Melds, suits, honors, style, forced, faan });
                 }
             }

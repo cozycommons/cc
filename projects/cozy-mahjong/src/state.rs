@@ -130,8 +130,8 @@ pub struct Hand {
     answers: [u8; 4],
     /// Seats that declined a win and must draw or claim before winning on another player's tile 過水.
     pub passed: [bool; 4],
-    /// Who must pay for a self-draw, and the hand it applies to.
-    liable: [(u8, Liability); 4],
+    /// Who must pay for a self-draw.
+    liable: [u8; 4],
     /// Who discarded the exposed kong that led to the current replacement, or `NONE`.
     kong_feeder: u8,
     /// Chips won and lost in this hand.
@@ -152,13 +152,6 @@ pub struct Setup<'a> {
     pub melds: [Vec<Meld>; 4],
     pub rivers: [&'a str; 4],
     pub flowers: [u8; 4],
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Liability {
-    FourthMeld,
-    Dragons,
-    Winds,
 }
 
 const UNASKED: u8 = 255;
@@ -199,7 +192,7 @@ impl Hand {
             asking: NONE,
             answers: [UNASKED; 4],
             passed: [false; 4],
-            liable: [(NONE, Liability::FourthMeld); 4],
+            liable: [NONE; 4],
             kong_feeder: NONE,
             chips: [0; 4],
             wins: [None; 3],
@@ -640,13 +633,11 @@ impl Hand {
         let pungs = |range: std::ops::Range<u8>| {
             self.melds(seat).iter().filter(|m| m.is_open() && m.kind != MeldKind::Chow && range.contains(&m.tile)).count()
         };
-        // Only open melds count: naming a payer must not give away a face-down kong. A fourth meld covers every hand.
-        if self.melds(seat).iter().filter(|m| m.is_open()).count() == 4 {
-            self.liable[seat] = (from as u8, Liability::FourthMeld);
-        } else if (RED..34).contains(&tile) && pungs(RED..34) == 3 {
-            self.liable[seat] = (from as u8, Liability::Dragons);
-        } else if (EAST..RED).contains(&tile) && pungs(EAST..RED) == 4 {
-            self.liable[seat] = (from as u8, Liability::Winds);
+        // Only open melds count: naming a payer must not give away a face-down kong. Exposed melds stay, so every later
+        // win includes the hand that was fed. Four winds are four melds already.
+        let fourth = self.melds(seat).iter().filter(|m| m.is_open()).count() == 4;
+        if fourth || (RED..34).contains(&tile) && pungs(RED..34) == 3 {
+            self.liable[seat] = from as u8;
         }
     }
 
@@ -762,17 +753,12 @@ impl Hand {
         if self.kong_feeder != NONE {
             return Some(self.kong_feeder as usize);
         }
-        self.liability(seat).filter(|_| match self.liable[seat].1 {
-            Liability::FourthMeld => true,
-            Liability::Dragons => score.has(Item::BigDragons),
-            Liability::Winds => score.has(Item::BigWinds),
-        })
+        self.liability(seat)
     }
 
-    /// The player who fed a fourth exposed meld, third dragon or fourth wind to `seat`. Public knowledge.
+    /// The player who fed a fourth exposed meld or a third dragon to `seat`. Public knowledge.
     pub fn liability(&self, seat: usize) -> Option<usize> {
-        let (payer, _) = self.liable[seat];
-        (payer != NONE).then_some(payer as usize)
+        (self.liable[seat] != NONE).then_some(self.liable[seat] as usize)
     }
 
     fn win_by_claim(&mut self, order: [usize; 3], sink: &mut impl Sink) {

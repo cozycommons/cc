@@ -102,7 +102,9 @@ At play time the network only reranks the planner's top six discards, kongs and 
 A network ships when, in each mode, both lineups beat tier 3 in chips per hand with 99% intervals above zero. The four
 tests share the error by a Bonferroni correction (`--z 3.023`), and one network, 10,000 Classic and 20,000 Casual deals
 per lineup are fixed before the final seeds are touched. `python/check_odds.py` then checks the int8 network's win and
-deal-in odds on fresh deals: in neither mode may they be worse than the base rate for the same stage of the hand.
+deal-in odds on 1500 fresh deals against the base rate for the same stage of the hand in the training data. In each mode
+the win odds must have a lower Brier score, and the deal-in odds one at most 0.002 higher, each with its whole 99%
+interval, again with `z` 3.023 for four tests.
 
 Seeds are split for good: training, validation, tuning, model selection and final evaluation each have their own range.
 
