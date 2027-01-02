@@ -555,3 +555,26 @@ def test_interactive_clients_share_the_process_429_cooldown(monkeypatch):
         second.get_league(["mTeam"])
     assert exc.value.status == 429
     assert len(t.requests) == 1
+
+
+def test_read_cache_holds_compressed_text_and_evicts_by_its_full_size():
+    cache = espn_client.ReadCache(max_chars=250)
+    text = json.dumps({"name": "Jokić", "pad": "x" * 70})
+
+    def read(key, fetch=None):
+        return cache.read("scope", key, 30, fetch or (lambda: (text, json.loads(text))))
+
+    def miss():
+        raise LookupError
+
+    for key in ("a", "b"):
+        read(key)
+    assert read("a", miss) == json.loads(text)
+    assert read("a", miss) is not read("a", miss)
+    assert all(len(packed) < len(text) for _, _, packed in cache._entries.values())
+    read("c")
+    read("d")  # Over the budget: "b" was used least recently.
+    with pytest.raises(LookupError):
+        read("b", miss)
+    cache.invalidate("scope")
+    assert cache._chars == 0 and not cache._entries

@@ -31,7 +31,7 @@ Follow the placement order before adding any new container on `cozy-vps`:
       MALLOC_TRIM_THRESHOLD_=65536
   ```
   - `MALLOC_ARENA_MAX=2` prevents glibc multi-thread arena bloat in FastAPI/uvicorn threadpools.
-  - `MALLOC_TRIM_THRESHOLD_=65536` returns freed heap pages to the OS promptly after bursty uploads or archive unpacks.
+  - `MALLOC_TRIM_THRESHOLD_=65536` returns freed pages at the top of the heap to the OS. Pages freed below a live block need `malloc_trim(0)`, and httpx response bodies wait for a garbage collection: the shared API does both every 5 minutes (`memory_upkeep.py`).
   - Lazy-import heavy optional dependencies (`pglast`, `psycopg`, `PIL`, `scipy`, etc.) inside the functions that use them rather than at module import time.
   - Share one underlying HTTP/DB client pool per role instead of instantiating duplicate clients per feature module.
 - **Node.js containers:** Set `NODE_OPTIONS="--max-old-space-size=96"` (or `128` for heavier apps) so V8 collects garbage proactively instead of retaining oversized idle heaps.

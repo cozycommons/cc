@@ -18,6 +18,7 @@ when the street matches.
 Data © OpenStreetMap contributors, ODbL.
 """
 import argparse
+from array import array
 import bisect
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -158,54 +159,76 @@ def _landmark_tier(what):
     return 2
 
 
+class Index:
+    """The search index, held as the file's own bytes plus arrays of numbers: a tenth of the objects parsed rows need.
+
+    Entries are numbered: first the curated aliases, then the lines of the file. Each word's entry numbers are
+    `postings[starts[i]:starts[i + 1]]`, where `i` is the word's place in the sorted `vocab`.
+    """
+
+    def __init__(self, curated, text, line_starts, found):
+        self.curated, self.text, self.line_starts = curated, text, line_starts
+        # One split makes these strings side by side, so the memory of the rows that made them can be returned.
+        self.vocab = ' '.join(sorted(found)).split()
+        self.postings, self.starts = array('I'), array('I', [0])
+        for word in self.vocab:
+            self.postings.extend(found[word])
+            self.starts.append(len(self.postings))
+
+    def entry(self, i):
+        """('A', words, street, area, numbers, lats, lngs) or ('P', words, name, area, kind, lat, lng, curated)."""
+        if i < len(self.curated):
+            return self.curated[i]
+        start = self.line_starts[i - len(self.curated)]
+        kind, norm, *rest = self.text[start:self.text.index(b'\n', start)].decode().split('\t')
+        if kind == 'A':
+            return (kind, norm.split(), *rest)
+        name, area, what, lat, lng = rest
+        return kind, norm.split(), name, area, what, int(lat) / Q, int(lng) / Q, False
+
+    def holding(self, i):
+        return self.postings[self.starts[i]:self.starts[i + 1]]
+
+    def matching(self, query):
+        """Entries holding every query word; the last may be the start of a word (typing)."""
+        *whole, last = query
+        found = None
+        for word in whole:
+            i = bisect.bisect_left(self.vocab, word)
+            ids = set(self.holding(i)) if i < len(self.vocab) and self.vocab[i] == word else set()
+            found = ids if found is None else found & ids
+            if not found:
+                return set()
+        prefixed = set()
+        for i in range(bisect.bisect_left(self.vocab, last), len(self.vocab)):
+            if not self.vocab[i].startswith(last):
+                break
+            prefixed.update(self.holding(i))
+        return prefixed if found is None else found & prefixed
+
+
 @lru_cache(maxsize=1)
 def index():
-    """(streets, places, words): `words` maps each word to the (kind, i) entries that contain it."""
-    streets, places, vocab = [], [], {}
+    curated, line_starts, found = [], array('I'), {}
+
+    def add(tokens, i):
+        for word in set(tokens):
+            found.setdefault(word, array('I')).append(i)
+
     for label, area, what, lat, lng, aliases in CURATED_PLACES:
         for alias in aliases:
-            tokens = words(alias)
-            if not tokens:
-                continue
-            key = ('P', len(places))
-            places.append((tokens, label, area, what, lat, lng, True))
-            for word in set(tokens):
-                vocab.setdefault(word, []).append(key)
-    if PLACES_PATH.exists():
-        with gzip.open(PLACES_PATH, 'rt', encoding='utf-8') as lines:
-            for line in lines:
-                kind, norm, *rest = line.rstrip('\n').split('\t')
-                if kind == 'A':
-                    key, entry = ('A', len(streets)), (len(norm.split()), *rest)
-                    streets.append(entry)
-                else:
-                    name, area, what, lat, lng = rest
-                    if what == 'bicycle_rental' or OSM_CITIBIKE.match(name):
-                        continue
-                    key = ('P', len(places))
-                    places.append((norm.split(), name, area, what, int(lat) / Q, int(lng) / Q, False))
-                for word in set(norm.split()):
-                    vocab.setdefault(word, []).append(key)
-    return streets, places, (vocab, sorted(vocab))
-
-
-def matching(query, vocab):
-    """Entries holding every query word; the last may be the start of a word (typing)."""
-    words_to_ids, ordered = vocab
-    *whole, last = query
-    found = None
-    for word in whole:
-        ids = set(words_to_ids.get(word, ()))
-        found = ids if found is None else found & ids
-        if not found:
-            return set()
-    start = bisect.bisect_left(ordered, last)
-    prefixed = set()
-    for word in ordered[start:]:
-        if not word.startswith(last):
-            break
-        prefixed.update(words_to_ids[word])
-    return prefixed if found is None else found & prefixed
+            if tokens := words(alias):
+                add(tokens, len(curated))
+                curated.append(('P', tokens, label, area, what, lat, lng, True))
+    text = gzip.decompress(PLACES_PATH.read_bytes()) if PLACES_PATH.exists() else b''
+    start = 0
+    while (end := text.find(b'\n', start)) >= 0:
+        kind, norm, name, _, what = text[start:end].split(b'\t', 5)[:5]
+        if kind == b'A' or not (what == b'bicycle_rental' or OSM_CITIBIKE.match(name.decode())):
+            add(norm.decode().split(), len(curated) + len(line_starts))
+            line_starts.append(start)
+        start = end + 1
+    return Index(curated, text, line_starts, found)
 
 
 def houses(numbers, lats, lngs):
@@ -560,30 +583,28 @@ def search(text, limit=LIMIT, near=None, *, allow_external=False, require_house=
 def _search(query, area, limit, near):
     if not query:
         return []
-    streets, places, vocab = index()
+    entries = index()
     number = query[0] if HOUSE.match(query[0]) and len(query) > 1 else None
     ranked = []
     street_matches = []
     if number:
-        for kind, i in matching(query[1:], vocab):
+        for i in entries.matching(query[1:]):
+            kind, tokens, label, place_area, *rest = entries.entry(i)
             if kind != 'A':
                 continue
-            size, label, place_area, numbers, lats, lngs = streets[i]
             if area and place_area != area:
                 continue
-            house, exact = nearest_house(list(houses(numbers, lats, lngs)), number)
-            ranked.append(((0 if exact else 1, 0, 0, size - len(query) + 1, label),
+            house, exact = nearest_house(list(houses(*rest)), number)
+            ranked.append(((0 if exact else 1, 0, 0, len(tokens) - len(query) + 1, label),
                            result(f'{house[0].upper()} {label}', place_area, 'address', house[1], house[2])))
-    for kind, i in matching(query, vocab):
+    for i in entries.matching(query):
+        kind, tokens, name, place_area, *rest = entries.entry(i)
+        if area and place_area != area:
+            continue
         if kind == 'A':
-            size, label, place_area, numbers, lats, lngs = streets[i]
-            if area and place_area != area:
-                continue
-            street_matches.append(i)
+            street_matches.append((len(tokens), name, place_area, rest))
         else:
-            tokens, name, place_area, what, lat, lng, curated = places[i]
-            if area and place_area != area:
-                continue
+            what, lat, lng, curated = rest
             # The index disambiguates some chain branches with a parenthesized address.
             branch = re.fullmatch(r'(.+) \((\d[^()]*)\)', name)
             if branch:
@@ -603,9 +624,8 @@ def _search(query, area, limit, near):
     # midpoints only if the higher-ranked houses and places leave room.
     if len(matches) < limit and street_matches:
         streets_by_rank = []
-        for i in street_matches:
-            size, label, place_area, numbers, lats, lngs = streets[i]
-            found = list(houses(numbers, lats, lngs))
+        for size, label, place_area, rest in street_matches:
+            found = list(houses(*rest))
             _, lat, lng = found[len(found) // 2]
             streets_by_rank.append(((size, label), result(label, place_area, 'street', lat, lng)))
         streets_by_rank.sort(key=key)

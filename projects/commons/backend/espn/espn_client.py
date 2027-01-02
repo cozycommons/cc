@@ -87,6 +87,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from email.utils import parsedate_to_datetime
+import zlib
 
 API_BASE = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba"
 WRITE_API_BASE = "https://lm-api-writes.fantasy.espn.com/apis/v3/games/fba"
@@ -178,16 +179,17 @@ class RequestCooldown:
 class ReadCache:
     """Process-wide TTL cache of response bodies with single-flight reads.
 
-    Entries are raw JSON text, parsed fresh for every caller so no two
+    Entries are compressed JSON text, parsed fresh for every caller so no two
     callers share (and could mutate) one object. Only bodies that
     parsed successfully are stored; errors are handed to the requests
     waiting on the same fetch and never cached. Size is bounded by a
-    total-characters budget with least-recently-used eviction.
+    total-characters budget, counted before compression, with
+    least-recently-used eviction.
     """
 
     def __init__(self, max_chars: int = READ_CACHE_MAX_CHARS):
         self._lock = threading.Lock()
-        self._entries: OrderedDict = OrderedDict()  # key -> (stored_at, text)
+        self._entries: OrderedDict = OrderedDict()  # key -> (stored_at, characters, packed)
         self._chars = 0
         self._max_chars = max_chars
         self._inflight: dict = {}  # key -> Future[text]
@@ -203,17 +205,17 @@ class ReadCache:
             hit = self._entries.get(full_key)
             if hit is not None and time.monotonic() - hit[0] <= max_age:
                 self._entries.move_to_end(full_key)
-                text = hit[1]
+                packed = hit[2]
                 future = None
             else:
-                text = None
+                packed = None
                 future = self._inflight.get(full_key)
                 leader = future is None
                 if leader:
                     future = self._inflight[full_key] = Future()
                     generation = self._generations.get(scope, 0)
-        if text is not None:
-            return json.loads(text)
+        if packed is not None:
+            return json.loads(zlib.decompress(packed))
         if not leader:
             return json.loads(future.result())
         try:
@@ -224,32 +226,34 @@ class ReadCache:
                     del self._inflight[full_key]
             future.set_exception(e)
             raise
+        # Level 1 shrinks this JSON several times over and costs far less than parsing it.
+        packed = zlib.compress(text.encode("utf-8", "surrogatepass"), 1)
         with self._lock:
             if self._inflight.get(full_key) is future:
                 del self._inflight[full_key]
             if generation == self._generations.get(scope, 0):
-                self._store(full_key, text)
+                self._store(full_key, len(text), packed)
         future.set_result(text)
         return data
 
-    def _store(self, full_key, text: str) -> None:
+    def _store(self, full_key, chars: int, packed: bytes) -> None:
         old = self._entries.pop(full_key, None)
         if old is not None:
-            self._chars -= len(old[1])
-        if len(text) > self._max_chars:
+            self._chars -= old[1]
+        if chars > self._max_chars:
             return
-        self._entries[full_key] = (time.monotonic(), text)
-        self._chars += len(text)
+        self._entries[full_key] = (time.monotonic(), chars, packed)
+        self._chars += chars
         while self._chars > self._max_chars:
-            _, (_, evicted) = self._entries.popitem(last=False)
-            self._chars -= len(evicted)
+            _, (_, evicted, _) = self._entries.popitem(last=False)
+            self._chars -= evicted
 
     def invalidate(self, scope) -> None:
         """Drop the scope's entries; reads already in flight are not stored."""
         with self._lock:
             self._generations[scope] = self._generations.get(scope, 0) + 1
             for full_key in [k for k in self._entries if k[0] == scope]:
-                self._chars -= len(self._entries.pop(full_key)[1])
+                self._chars -= self._entries.pop(full_key)[1]
             for full_key in [k for k in self._inflight if k[0] == scope]:
                 del self._inflight[full_key]
 
