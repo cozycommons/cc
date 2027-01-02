@@ -63,7 +63,7 @@ pub struct Move {
     pub ev: f64,
     pub win_pct: f64,
     pub deal_in_pct: f64,
-    /// Tiles to a legal win, or `None` when no legal win is in reach.
+    /// Tiles to the legal win the move aims for, or `None` when none is in reach.
     pub before: Option<u8>,
     pub after: Option<u8>,
     pub improves: Vec<(u8, u8)>,
@@ -209,24 +209,59 @@ pub fn waits(h: &Hand, seat: usize, hand: &Counts, melds: &[Meld], unseen: &Coun
     out
 }
 
-/// Unseen tiles that bring a legal win one step closer.
-fn ukeire(o: &Outlook, hand: &Counts, now: u8) -> Vec<(u8, u8)> {
-    let shape = Shape::new(hand);
-    let mut hand = *hand;
-    let mut out = Vec::new();
-    for t in 0..KINDS as u8 {
-        if o.unseen[t as usize] == 0 || hand[t as usize] == 4 {
-            continue;
-        }
-        hand[t as usize] += 1;
-        let mut next = shape;
-        next.update(&hand, t);
-        if legal_distance(o, &hand, &next) < now {
-            out.push((t, o.unseen[t as usize]));
-        }
-        hand[t as usize] -= 1;
+/// A hand and the goal the planner sees in it, so that the steps and helpful tiles belong to the goal the coach names.
+struct Aim {
+    hand: Counts,
+    melds: Vec<Meld>,
+    outlook: Outlook,
+    route: Route,
+    /// Steps to the closest legal win, whichever it is.
+    fastest: Option<u8>,
+    /// Whether to count steps toward `route`. A ready hand counts as ready even when it could grow.
+    follows: bool,
+}
+
+impl Aim {
+    fn new(h: &Hand, seat: usize, hand: Counts, melds: Vec<Meld>) -> Aim {
+        let outlook = Outlook::with(h, seat, &melds, h.unseen(seat), brain(&h.rules));
+        let shape = Shape::new(&hand);
+        let fastest = Some(legal_distance(&outlook, &hand, &shape)).filter(|&d| d < FAR);
+        let Reading { route, distance, .. } = read_closely(&outlook, &outlook.routes(&hand), &hand, &shape);
+        let follows = fastest.is_some_and(|d| d > 1) && distance < FAR && route.faan + 1 >= h.rules.min_faan;
+        Aim { hand, melds, outlook, route, fastest, follows }
     }
-    out
+
+    fn toward(&self, route: &Route) -> Option<u8> {
+        Some(self.outlook.distance(route, &Shape::new(&self.hand), &self.hand)).filter(|&d| d < FAR)
+    }
+
+    fn away(&self) -> Option<u8> {
+        if self.follows { self.toward(&self.route) } else { self.fastest }
+    }
+
+    /// Unseen tiles that bring the hand one step closer: each kind and how many are left.
+    fn improves(&self) -> Vec<(u8, u8)> {
+        let shape = Shape::new(&self.hand);
+        if self.follows {
+            return improving(&self.outlook, &self.route, &self.hand, &shape);
+        }
+        let now = self.fastest.unwrap_or(FAR);
+        let mut hand = self.hand;
+        let mut out = Vec::new();
+        for t in 0..KINDS as u8 {
+            if self.outlook.unseen[t as usize] == 0 || hand[t as usize] == 4 {
+                continue;
+            }
+            hand[t as usize] += 1;
+            let mut next = shape;
+            next.update(&hand, t);
+            if legal_distance(&self.outlook, &hand, &next) < now {
+                out.push((t, self.outlook.unseen[t as usize]));
+            }
+            hand[t as usize] -= 1;
+        }
+        out
+    }
 }
 
 fn level(pct: f64) -> &'static str {
@@ -317,28 +352,16 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
     let seat = h.to_move();
     let legal = h.legal();
     let unseen = h.unseen(seat);
-    let reach = |o: &Outlook, hand: &Counts| {
-        let d = legal_distance(o, hand, &Shape::new(hand));
-        (d < FAR).then_some(d)
-    };
     let reads: Vec<Read> = (0..4).filter(|&s| s != seat).map(|s| read_opponent(h, s)).collect();
-    let after: Vec<Option<(Counts, Vec<Meld>, Outlook, Option<u8>)>> = legal
-        .iter()
-        .map(|&a| {
-            outcome(h, seat, a).map(|(hand, melds)| {
-                let o = Outlook::with(h, seat, &melds, unseen, brain(&h.rules));
-                let d = reach(&o, &hand);
-                (hand, melds, o, d)
-            })
-        })
-        .collect();
-    let before = if h.phase == Phase::Turn {
-        let complete = legal.iter().any(|&a| a == SELF_DRAW);
-        if complete { Some(0) } else { after.iter().flatten().filter_map(|a| a.3).min() }
-    } else if legal.contains(&WIN) {
-        Some(0)
-    } else {
-        reach(&Outlook::new(h, seat), &h.hands[seat])
+    let after: Vec<Option<Aim>> = legal.iter().map(|&a| outcome(h, seat, a).map(|(hand, melds)| Aim::new(h, seat, hand, melds))).collect();
+    let now = Aim::new(h, seat, h.hands[seat], h.melds(seat).to_vec());
+    let wins = legal.iter().any(|&a| bots::is_win(a));
+    // Steps from a win before the move. On your own turn they count toward what the move aims for.
+    let before = |aim: Option<&Aim>| match aim {
+        _ if wins => Some(0),
+        Some(aim) if h.phase == Phase::Turn && aim.follows && now.fastest != Some(1) => now.toward(&aim.route),
+        _ if h.phase == Phase::Turn => now.fastest,
+        _ => now.away(),
     };
 
     let mut rng = Rng::from_seed(seed);
@@ -349,24 +372,17 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
     let mut moves: Vec<Move> = Vec::with_capacity(legal.len());
     for (i, &action) in legal.iter().enumerate() {
         let e = estimates.iter().find(|e| e.action == action).expect("every move is played");
-        let (mut improves, mut ready, mut left) = (Vec::new(), Vec::new(), Some(0));
-        if let Some((hand, melds, o, d)) = &after[i] {
-            left = *d;
-            improves = ukeire(o, hand, d.unwrap_or(FAR));
-            if *d == Some(1) {
-                ready = waits(h, seat, hand, melds, &unseen);
-            }
-        }
+        let aim = after[i].as_ref();
         moves.push(Move {
             action,
             grade: Grade::of((best - e.value) / unit),
             ev: e.value,
             win_pct: 100.0 * e.win_rate(),
             deal_in_pct: 100.0 * e.deal_in_rate(),
-            before,
-            after: left,
-            improves,
-            waits: ready,
+            before: before(aim),
+            after: aim.map_or(Some(0), Aim::away),
+            improves: aim.map(Aim::improves).unwrap_or_default(),
+            waits: aim.filter(|a| a.fastest == Some(1)).map(|a| waits(h, seat, &a.hand, &a.melds, &unseen)).unwrap_or_default(),
             danger: (action < CONCEALED_KONG).then(|| judge_danger(&reads, &unseen, action)),
             chips: Vec::new(),
             why: String::new(),
@@ -375,12 +391,13 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
     moves.sort_by(|a, b| b.ev.total_cmp(&a.ev));
     moves[0].grade = Grade::Best;
     let plan = plan_after(h, seat, &legal, &after, moves[0].action);
+    let distance = moves[0].before;
     for i in 0..moves.len() {
         let (chips, why) = explain(h, &moves[i], &moves[0], &plan);
         moves[i].chips = chips;
         moves[i].why = why;
     }
-    Advice { distance: before, summary: steps(before), plan, moves, opponents: reads.iter().map(|r| threat(h, r)).collect() }
+    Advice { distance, summary: steps(distance), plan, moves, opponents: reads.iter().map(|r| threat(h, r)).collect() }
 }
 
 /// Chips for a plain win in this mode, the yardstick for grades.
@@ -392,21 +409,14 @@ pub fn standard_win(rules: &Rules) -> f64 {
     }
 }
 
-fn plan_after(
-    h: &Hand,
-    seat: usize,
-    legal: &[Action],
-    after: &[Option<(Counts, Vec<Meld>, Outlook, Option<u8>)>],
-    action: Action,
-) -> Plan {
+fn plan_after(h: &Hand, seat: usize, legal: &[Action], after: &[Option<Aim>], action: Action) -> Plan {
     let i = legal.iter().position(|&a| a == action).unwrap();
-    let Some((hand, _, o, _)) = &after[i] else {
+    let Some(aim) = &after[i] else {
         let (en, zh) = action_text(h, action);
         let score = if action == FLOWER_WIN { flower_win(h.flowers[seat], &h.rules) } else { h.score_now(seat, action == SELF_DRAW).unwrap() };
         return Plan { en, zh, faan: score.faan, legal: true };
     };
-    let reading = read_closely(o, &o.routes(hand), hand, &Shape::new(hand));
-    name_plan(&reading.route, h.rules.min_faan)
+    name_plan(&aim.route, h.rules.min_faan)
 }
 
 fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan) -> (Vec<(&'static str, String)>, String) {

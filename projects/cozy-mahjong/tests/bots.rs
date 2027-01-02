@@ -1,12 +1,14 @@
 //! Bots must be legal, repeatable, and blind to hidden tiles.
 
 use cozy_mahjong::bots::{self, choose};
+use cozy_mahjong::coach;
 use cozy_mahjong::features::observe;
 use cozy_mahjong::puzzles;
 use cozy_mahjong::rng::Rng;
 use cozy_mahjong::rollout::{self, imagine};
 use cozy_mahjong::score::*;
 use cozy_mahjong::state::*;
+use cozy_mahjong::tiles::{EAST, SUIT_EN};
 
 fn rules() -> [Rules; 4] {
     [
@@ -127,5 +129,30 @@ fn puzzles_are_legal_positions() {
         assert!(h.census().iter().take(34).all(|&n| n == 4), "{}", p.id);
         let legal = h.legal();
         assert!(p.answers.iter().all(|a| legal.contains(a)) && legal.len() > p.answers.len(), "{}", p.id);
+    }
+}
+
+/// In random play, the tiles the coach calls helpful belong to the goal it names.
+#[test]
+fn helpful_tiles_fit_the_goal_the_coach_names() {
+    let mut rng = Rng::from_seed(77);
+    let mut seen = 0;
+    while seen < 20 {
+        let mut h = Hand::deal(Rules::CLASSIC, 0, 0, &mut rng, &mut ());
+        for _ in 0..30 {
+            if h.is_over() {
+                break;
+            }
+            let advice = coach::advise(&h, 1, 1);
+            let best = &advice.moves[0];
+            let suit = (0..3).find(|&s| advice.plan.en.contains(&format!("One Suit in {}", SUIT_EN[s])));
+            if let (Some(suit), Some(2..)) = (suit, best.after) {
+                seen += 1;
+                assert!(best.improves.iter().all(|&(t, _)| t >= EAST || t as usize / 9 == suit), "{} {:?}", advice.plan.en, best.improves);
+                assert_eq!(advice.distance, best.before);
+            }
+            let action = best.action;
+            h.apply(action, &mut ());
+        }
     }
 }

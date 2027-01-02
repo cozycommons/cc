@@ -57,7 +57,7 @@ impossible. Ukeire counts unseen tiles that shorten the distance.
 |---|---|---|
 | 0 | Beginner | Plain shape, frequent random mistakes |
 | 1 | Casual | Plain shape and ukeire, claims eagerly |
-| 2 | Intermediate | Faan-aware routes, no defense |
+| 2 | Intermediate | Faan-aware routes, a rare careless discard, no defense |
 | 3 | Tactical | Routes weighed by value, plus danger and folding |
 | 4 | Neural | Tier 3 corrected by an int8 network, or plain tier 3 without weights |
 
