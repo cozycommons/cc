@@ -706,6 +706,7 @@
 
   var hasLockedMouse = false;
   var pausedAt = 0;
+  var resumeLockRefused = false;
 
   // Only the page's menu: a System Link match goes on behind it.
   function setPaused(open) {
@@ -733,6 +734,7 @@
   document.addEventListener('pointerlockchange', function() {
     if (document.pointerLockElement === canvas) {
       hasLockedMouse = true;
+      resumeLockRefused = false;
       setPaused(false);
       // Keys stay in an open drawer, so a player who aims again would have none.
       if (drawerOpen()) setDrawer(false);
@@ -752,8 +754,11 @@
     try {
       await canvas.requestPointerLock({ unadjustedMovement: true });
     } catch (error) {
-      if (!error || (error.name !== 'NotSupportedError' && error.name !== 'TypeError')) return;
-      try { await canvas.requestPointerLock(); } catch (e) {}
+      if (!error || (error.name !== 'NotSupportedError' && error.name !== 'TypeError')) {
+        resumeLockRefused = true;
+        return;
+      }
+      try { await canvas.requestPointerLock(); } catch (e) { resumeLockRefused = true; }
     }
   }
 
@@ -1099,16 +1104,25 @@
   window.addEventListener('mouseup', function(event) { if (event.isTrusted) heldMouseButtons.delete(event.button); }, true);
 
   // The engine takes every mouse press in the window, so a click on a menu button would also fire the weapon.
+  var pausedBackdropDown = false;
   window.addEventListener('mousedown', function(event) {
     if (!event.isTrusted || document.pointerLockElement) return;
-    if (event.target !== canvas) event.stopImmediatePropagation();
-    else if (started && drawerOpen()) setDrawer(false);
+    pausedBackdropDown = event.target === $('paused');
+    if (event.target !== canvas) {
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (resumeLockRefused) {
+      resumeLockRefused = false;
+      if (window.Module && Module.rexPointerLock) Module.rexPointerLock.lockRejected = false;
+    }
+    if (started && drawerOpen()) setDrawer(false);
   }, true);
 
   // A button that keeps the focus would be pressed again by the next Space or Enter meant for the game.
   // Keyboard users (detail 0) keep their place in an open panel.
   document.addEventListener('click', function(event) {
-    var button = event.target.closest('button');
+    var button = event.target && event.target.closest ? event.target.closest('button') : null;
     if (!button || (event.detail === 0 && panelOpen())) return;
     button.blur();
     if (started && !panelOpen()) canvas.focus();
@@ -1116,7 +1130,11 @@
 
   toggle.addEventListener('click', function() { setDrawer(hud.classList.contains('collapsed')); });
   $('corner').addEventListener('click', function() { setDrawer(hud.classList.contains('collapsed')); });
-  $('paused').addEventListener('click', function(event) { if (event.target === $('paused')) resumeMatch(); });
+  $('paused').addEventListener('click', function(event) {
+    var hitBackdrop = pausedBackdropDown && event.target === $('paused');
+    pausedBackdropDown = false;
+    if (hitBackdrop) resumeMatch();
+  });
   $('paused-resume').addEventListener('click', resumeMatch);
   $('paused-game-menu').addEventListener('click', openGameMenu);
   $('paused-perf').addEventListener('click', function() { setDrawer(true); });
@@ -1139,7 +1157,15 @@
     if (!event.isTrusted || event.code === 'F11') return;
     if (!panelOpen()) {
       if (event.repeat && panelKeys.has(event.code)) event.stopImmediatePropagation();
-      else panelKeys.delete(event.code);
+      else {
+        panelKeys.delete(event.code);
+        if (!event.repeat && event.code === 'Escape' && !document.pointerLockElement && inPlayableMatch()) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          panelKeys.add(event.code);
+          setPaused(true);
+        }
+      }
       return;
     }
     event.stopImmediatePropagation();
@@ -1268,7 +1294,9 @@
     lastHeight = window.innerHeight;
     if (started && !crashed) clearAllHeldInputs();
   });
-  $('stage').addEventListener('contextmenu', function() { if (!document.pointerLockElement) clearAllHeldInputs(); });
+  $('stage').addEventListener('contextmenu', function(event) {
+    if (!document.pointerLockElement && event.target !== canvas) clearAllHeldInputs();
+  });
 
   // The whole document goes fullscreen, because the drawer and the stopped screen are outside #stage.
   var fullscreenButtons = [$('fullscreen'), $('paused-fullscreen')];

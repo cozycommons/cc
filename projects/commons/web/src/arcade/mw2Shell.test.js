@@ -713,7 +713,7 @@ describe('Modern Warfare 2 pause menu, fullscreen and held inputs', () => {
       _rex_webgpu_presented_frames: () => 1,
       _rex_input_set_mouse_sensitivity: vi.fn(),
       _rex_input_set_ads_sensitivity_scale: vi.fn(),
-      rexPointerLock: { fsChange: vi.fn() },
+      rexPointerLock: { fsChange: vi.fn(), lockRejected: false },
     });
     if (ingame === '1') await vi.waitFor(() => expect($('boot-splash').hidden).toBe(true));
     else $('splash-dismiss').click();
@@ -809,6 +809,13 @@ describe('Modern Warfare 2 pause menu, fullscreen and held inputs', () => {
     expect([resume.defaultPrevented, page.paused()]).toEqual([true, false]);
     expect(page.engine.downs).toEqual([]);
     expect(page.canvas.requestPointerLock).toHaveBeenCalledWith({ unadjustedMovement: true });
+
+    // Esc while unlocked in a match opens the pause menu instead of falling through to the engine.
+    const unlocked = await play({ locked: false });
+    const open = unlocked.key('keydown', 'Escape');
+    unlocked.key('keyup', 'Escape');
+    expect([open.defaultPrevented, unlocked.paused()]).toEqual([true, true]);
+    expect(unlocked.engine.downs).toEqual([]);
   });
 
   it('keeps panel keys and clicks from the game, but not scripted launch keys or keys held since the match', async () => {
@@ -865,11 +872,20 @@ describe('Modern Warfare 2 pause menu, fullscreen and held inputs', () => {
     page.setLock(null);
     page.click(page.document.querySelector('.paused-card'));
     expect(page.paused()).toBe(true);
+    // Dragging text out of the card onto the backdrop sends click to #paused, which must not resume.
+    page.mouse('mousedown', page.$('paused-hint'));
+    page.mouse('mouseup', page.$('paused'));
+    page.mouse('click', page.$('paused'));
+    expect(page.paused()).toBe(true);
     page.click(page.$('paused'));
     await page.settle(0);
     expect(page.canvas.requestPointerLock).toHaveBeenCalledTimes(1);
     expect([page.paused(), page.$('aim-hint').hidden, page.document.activeElement]).toEqual([false, false, page.canvas]);
     expect(page.engine.downs).toEqual([]);
+    // The browser's pointerlockerror sets lockRejected on the engine; the next canvas click resets it so that click suppresses firing.
+    page.window.Module.rexPointerLock.lockRejected = true;
+    page.mouse('mousedown', page.canvas);
+    expect(page.window.Module.rexPointerLock.lockRejected).toBe(false);
   });
 
   it('opens the drawer from the pause menu and leads back to the lobby', async () => {
@@ -944,7 +960,7 @@ describe('Modern Warfare 2 pause menu, fullscreen and held inputs', () => {
       resize: () => page.resizeTo(page.state.width + 100),
       drawer: () => page.key('keydown', 'F9'),
       pause: () => page.setLock(null),
-      'context menu': () => { page.state.locked = null; page.mouse('contextmenu', page.canvas, 2); },
+      'context menu': () => { page.state.locked = null; page.mouse('contextmenu', page.$('stage'), 2); },
       'window blur': () => page.window.dispatchEvent(new page.window.FocusEvent('blur')),
     };
     for (const [name, change] of Object.entries(changes)) {
@@ -973,6 +989,14 @@ describe('Modern Warfare 2 pause menu, fullscreen and held inputs', () => {
     page.engine.clears = 0;
     page.window.dispatchEvent(new page.window.Event('resize'));
     expect(page.engine.clears).toBe(0);
+    // Right-clicking on #canvas while unlocked (e.g. macOS ADS without pointer lock) keeps held keys intact.
+    page.state.locked = null;
+    page.key('keydown', 'ShiftLeft');
+    page.mouse('mousedown', page.canvas, 2);
+    page.mouse('contextmenu', page.canvas, 2);
+    expect(page.engine.clears).toBe(0);
+    expect([...page.engine.keys]).toContain('ShiftLeft');
+    expect([...page.engine.buttons]).toContain(2);
   });
 
   it('releases a translated menu key under the name that the engine got, and keeps Ctrl to crouch in fullscreen', async () => {
