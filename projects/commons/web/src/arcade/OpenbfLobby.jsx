@@ -992,6 +992,20 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                   <MouseSetting {...mouse} />
                 </section>
               )}
+              <section className="halo-card" aria-label="Controls">
+                <h2>Controls</h2>
+                <dl className="openbf-keys">
+                  <div><dt><kbd>V</kbd></dt><dd>First / third person</dd></div>
+                  <div><dt><kbd>RMB</kbd> / <kbd>Z</kbd></dt><dd>Zoom (vehicles: secondary fire)</dd></div>
+                  <div><dt><kbd>MMB</kbd></dt><dd>Grenade / secondary fire</dd></div>
+                  <div><dt><kbd>Q</kbd> / <kbd>Wheel</kbd></dt><dd>Switch weapon (<kbd>G</kbd> secondary)</dd></div>
+                  <div><dt><kbd>C</kbd> / <kbd>Ctrl</kbd></dt><dd>Crouch, prone or combat roll</dd></div>
+                  <div><dt><kbd>Shift</kbd> / <kbd>R</kbd></dt><dd>Sprint / reload</dd></div>
+                  <div><dt><kbd>E</kbd></dt><dd>Enter vehicle or change class at post</dd></div>
+                  <div><dt><kbd>F1</kbd>–<kbd>F4</kbd></dt><dd>Squad orders (<kbd>F1</kbd> accept hero)</dd></div>
+                  <div><dt><kbd>Esc</kbd></dt><dd>Pause menu and key rebinding</dd></div>
+                </dl>
+              </section>
               {!room && (
                 <section className="halo-card" aria-label="Saves and maps">
                   <h2>Your saves and maps</h2>

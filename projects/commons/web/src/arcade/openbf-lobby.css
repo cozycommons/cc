@@ -175,6 +175,13 @@
 .openbf-daily-scores small { text-align: right; font-size: 12px; }
 .openbf-daily-scores [aria-current] span { color: var(--cod-accent); font-weight: 700; }
 
+.openbf-keys { display: grid; gap: 6px; margin: 0; font-size: 13px; }
+.openbf-keys > div { display: grid; grid-template-columns: minmax(92px, auto) minmax(0, 1fr); align-items: baseline; gap: 8px; padding-bottom: 5px; border-bottom: 1px solid rgba(94, 200, 255, 0.14); }
+.openbf-keys > div:last-child { padding-bottom: 0; border-bottom: 0; }
+.openbf-keys dt { color: #d9f1ff; font-weight: 600; white-space: nowrap; }
+.openbf-keys dd { margin: 0; color: var(--cod-soft); }
+.openbf-keys kbd { display: inline-block; padding: 1px 5px; border: 1px solid rgba(94, 200, 255, 0.36); border-radius: 2px; background: var(--cod-field); color: #eef5fc; font: 600 11px/1.3 ui-monospace, monospace; }
+
 @media (max-width: 900px) {
   .openbf-lobby-page .cod-columns { grid-template-columns: minmax(0, 1fr); }
 }
