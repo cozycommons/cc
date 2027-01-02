@@ -423,8 +423,14 @@
     boot.errors.push(String(msg || 'unknown error'));
     if (boot.errors.length > 50) boot.errors.shift();
   }
-  window.addEventListener('error', function(e) { recordError(e.message || (e.error && e.error.message)); });
-  window.addEventListener('unhandledrejection', function(e) { recordError(e.reason && (e.reason.message || e.reason)); });
+  window.addEventListener('error', function(e) {
+    var msg = (e && (e.message || (e.error && e.error.message))) || 'unknown error';
+    var loc = e && e.filename ? (' @ ' + String(e.filename).split(/[?#]/)[0] + ':' + (e.lineno || 0)) : '';
+    recordError(msg + loc);
+  });
+  window.addEventListener('unhandledrejection', function(e) {
+    recordError(e && e.reason && (e.reason.message || e.reason));
+  });
 
   // Expose dependency-free window.__cozyPerf contract.
   (function exposePerf() {
@@ -1493,18 +1499,18 @@
       applyLobbyDvars(true);
       appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
 
-      await new Promise(function(r) { setTimeout(r, 200); });
+      await new Promise(function(r) { setTimeout(r, 400); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Title menu: XBOX LIVE -> SPLIT SCREEN -> SYSTEM LINK -> Enter System Link
-      await tapMenuKey('ArrowDown', 120, 200);
-      await tapMenuKey('ArrowDown', 120, 200);
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('ArrowDown', 120, 350);
       setupProgress = 0.3;
-      await tapMenuKey('Space', 120, 750);
+      await tapMenuKey('Space', 120, 1300);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // System Link menu: JOIN GAME -> CREATE GAME -> Enter System Link Setup
       setupProgress = 0.5;
-      await tapMenuKey('ArrowDown', 120, 200);
-      await tapMenuKey('Space', 120, 650);
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('Space', 120, 1400);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Lock requested map, gametype & classes in System Link Setup, then press START GAME (A).
       // Give System Link sign-in + unlock pass breathing room before writing all five custom classes.
@@ -1512,7 +1518,7 @@
       await new Promise(function(r) { setTimeout(r, 750); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       applyLobbyDvars(false);
-      await new Promise(function(r) { setTimeout(r, 250); });
+      await new Promise(function(r) { setTimeout(r, 300); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       splashPhase = 'loading-map';
       enteringAt = performance.now();
@@ -1593,14 +1599,14 @@
         return;
       }
       var frames = Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
-      var uiReady = uiMap !== null && clIngame === '0' && frames >= 45 && frames > prevFrames;
+      var uiReady = uiMap !== null && clIngame === '0' && frames >= 120 && frames > prevFrames;
       prevFrames = frames;
       if (uiMap !== null) {
         frontendDvarsSeen = true;
         if (!firstUiSeenAt) firstUiSeenAt = performance.now();
       }
       settled = uiReady ? settled + 1 : 0;
-      if (settled < 2 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 1000) {
+      if (settled < 3 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 2200) {
         setTimeout(pollReady, 250);
         return;
       }
