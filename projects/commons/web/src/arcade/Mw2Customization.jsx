@@ -783,7 +783,7 @@ export function CreateAClassPanel({
       </div>
 
       <p className="mw2-honest-note">
-        Saved in this browser only. Does not change your in-game class or killstreaks.
+        Synced to Custom Class 1 &amp; Killstreaks when you launch.
       </p>
     </section>
   );
@@ -863,7 +863,7 @@ export function KillstreaksPanel({ selectedIds, onToggle }) {
       </div>
 
       <p className="mw2-honest-note">
-        Saved in this browser only. Does not change your in-game class or killstreaks.
+        Synced to Custom Class 1 &amp; Killstreaks when you launch.
       </p>
     </section>
   );

@@ -339,7 +339,14 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "web_opfs_root=mw2mp" in shell.text
     assert "--mw2mp_mod=bot_warfare" in shell.text
     assert "--mw2x360_bots=" in shell.text
+    assert "--mw2x360_bot_names=" in shell.text
+    assert "--mw2x360_loadout=" in shell.text
     assert "_rex_mw2_set_bots" in shell.text
+    assert "_rex_mw2_bot_names_char" in shell.text
+    assert "_rex_mw2_loadout_char" in shell.text
+    assert "set party_minplayers 1" in shell.text
+    assert "set scr_game_playerwaittime 0" in shell.text
+    assert "set scr_game_matchstarttime 2" in shell.text
     assert "_rex_input_set_mouse_sensitivity" in shell.text
     assert "cozy-cs-sens.mjs" in shell.text
     assert "com_errorMessage" in shell.text
