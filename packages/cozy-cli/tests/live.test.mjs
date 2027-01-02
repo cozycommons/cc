@@ -20,7 +20,7 @@ print('Wrote link for test account to ' + out, file=sys.stderr)
 `);
 
 const PAGE = `<!doctype html><title>Kids</title><body><script>
-  const send = (report) => fetch('/arcade/telemetry/load', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(report)});
+  const send = (report) => fetch('/arcade/telemetry/load', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(report)}).catch(() => {});
   const mode = localStorage.getItem('mode');
   const remembered = localStorage.getItem('arcade.kids.catalog.v1');
   const GAMES = [{id: 'bath-time', title: 'Bath Time'}, {id: 'snack-time', title: 'Snack Time'}];
@@ -45,6 +45,7 @@ const PAGE = `<!doctype html><title>Kids</title><body><script>
 
 async function site(t, mode = '') {
   const used = [];
+  const counted = [];
   const {url} = await serve(t, ({url: {pathname, searchParams}}) => {
     if (pathname === '/enter') {
       used.push(searchParams.get('code'));
@@ -52,14 +53,17 @@ async function site(t, mode = '') {
     }
     if (pathname === '/arcade/kids') return {type: 'text/html', body: PAGE};
     if (pathname === '/favicon.ico') return {status: 204, body: ''};
-    if (pathname === '/arcade/telemetry/load') return {status: 204, body: ''};
+    if (pathname === '/arcade/telemetry/load') {
+      counted.push(pathname);
+      return {status: 204, body: ''};
+    }
     return null;
   });
-  return {url, used, link: `${url}/enter?code=${SECRET}`};
+  return {url, used, counted, link: `${url}/enter?code=${SECRET}`};
 }
 
 async function live(t, mode, ...args) {
-  const {url, used, link} = await site(t, mode);
+  const {url, used, counted, link} = await site(t, mode);
   const log = join(await folder(t), 'log.json');
   const saved = join(await folder(t), 'out.json');
   const result = await cozyJson(['slo', '--live', url, '--out', saved, ...args], {env: {CHROME_PATH: chrome}, paths: {tester: await tester(t, link, log)}});
@@ -67,17 +71,18 @@ async function live(t, mode, ...args) {
   const everything = JSON.stringify(result) + (existsSync(saved) ? await readFile(saved, 'utf8') : '');
   assert.ok(!everything.includes(SECRET), 'the sign-in link got out');
   assert.ok(!existsSync(asked.args.at(-1)), 'the sign-in link was left on disk');
-  return {result, asked, used};
+  return {result, asked, used, counted};
 }
 
 test('a live run signs in once, loads the shelf and a game, and passes', needsChrome, async (t) => {
-  const {result, asked, used} = await live(t, '', '--game', 'snack-time');
+  const {result, asked, used, counted} = await live(t, '', '--game', 'snack-time');
   assert.equal(result.verdict, 'PASS', JSON.stringify(result));
   assert.deepEqual(used, [SECRET]);
   assert.deepEqual(asked.args.slice(0, -1), ['--target', 'commons', '--next', '/arcade/kids', '--out']);
   assert.equal(asked.folder, '0o700');
   assert.deepEqual([result.game.game, result.game.outcome, result.game.trace], ['snack-time', 'painted', TRACE]);
   assert.equal(result.shelf.cache, 'miss');
+  assert.deepEqual(counted, [], 'the run counted as a player');
   assert.ok(result.shelf_ms > 0 && result.game_ms >= 0);
   assert.deepEqual(result.checks.map(({ok}) => ok), Array(6).fill(true));
 });

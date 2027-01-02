@@ -2,7 +2,7 @@
 // this to every web game's page, so a game needs no code for it. Signed-out players are not measured at all.
 // A game that knows more of its own frames than a page can (`__cozyPerf.frameDrops`) sends its own report instead.
 import { createFrameDrops } from './cozy-frame-drops.mjs';
-import { browserName, createPerfReports, graphicsCard } from './cozy-perf-report.mjs';
+import { browserName, createPerfReports, graphicsCard, isAutomated } from './cozy-perf-report.mjs';
 
 const RING = 128; // Frames held back for what the browser tells only later about long ones.
 const HELD_MS = 1000;
@@ -117,7 +117,7 @@ const mapOf = (perf) => perf?.map ?? perf?.meta?.map ?? undefined;
 const quietly = (read) => { try { return read(); } catch { return undefined; } };
 
 export function startMonitor({ game, token, url, page = window, readCard = graphicsCard, reports = createPerfReports({ game, token, ...(url && { url }) }) }) {
-  if (!token || !game) return null;
+  if (!token || !game || isAutomated()) return null;
   const { document } = page;
   const monitor = createPageMonitor();
   const refreshes = new Float64Array(REFRESHES);

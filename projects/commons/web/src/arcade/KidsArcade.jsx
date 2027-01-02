@@ -20,6 +20,7 @@ import {onShelf} from './kidsTrain.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
+import {isAutomated} from '../perf/automated.js';
 import {sender} from '../perf/perfClient.js';
 import {IncidentQR} from '../perf/IncidentStamp.jsx';
 import {createTrail, faultOf, forensicsOf, scrub} from '../perf/forensics.js';
@@ -101,7 +102,10 @@ const newShelfRecord = ({trace, stageTimes}, retries) => ({
   retries, completed: false, sentFinal: false, trail: createTrail(0),
 });
 
+// An automated browser reports no loads, so it leaves these records alone: one of its own would be told as a person's
+// interrupted load on the next visit, and taking a person's would lose it.
 function readPendingLoad() {
+  if (isAutomated()) return null;
   try {
     const raw = localStorage.getItem(PENDING_LOAD_KEY);
     if (!raw) return null;
@@ -115,6 +119,7 @@ function readPendingLoad() {
 }
 
 function writePendingLoad(entry) {
+  if (isAutomated()) return;
   try {
     if (entry) localStorage.setItem(PENDING_LOAD_KEY, JSON.stringify(entry));
     else localStorage.removeItem(PENDING_LOAD_KEY);
@@ -124,6 +129,7 @@ function writePendingLoad(entry) {
 }
 
 function recordVisitAndCountReloads(navType, hadInterruptedLoad) {
+  if (isAutomated()) return 0;
   const now = Date.now();
   try {
     const raw = localStorage.getItem(RELOAD_WINDOW_KEY);
@@ -1480,7 +1486,7 @@ function KidsArcade({session}) {
     return () => clearTimeout(timer);
   }, [reopening]);
   const reportRetry = useCallback((record) => {
-    if (!record?.photoCode) return;
+    if (!record?.photoCode || isAutomated()) return;
     sender.emit({trace: record.trace, game: record.game, surface: 'kids', stage: decodePhotoCode(record.photoCode).stage, status: 'retry'});
   }, []);
   const retryLaunch = useCallback(() => {

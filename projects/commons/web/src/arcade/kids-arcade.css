@@ -176,6 +176,34 @@
   .kids-notice { position: absolute; top: max(10px, env(safe-area-inset-top)); left: calc(max(18px, env(safe-area-inset-left)) + 168px); max-width: calc(100% - 440px); margin: 0; }
 }
 
+/* Hangs on the top right corner of a game's picture, over it and out of the layout. */
+.kids-new {
+  position: absolute;
+  top: -4px;
+  right: 2%;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.32em 0.6em 0.32em 0.45em;
+  border: 2px solid #FFFDF7;
+  border-radius: 999px;
+  background: #C4503C;
+  color: #FFFDF7;
+  box-shadow: 0 2px 0 #97392A;
+  font-size: clamp(10px, 1.7vmin, 15px);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  transform: rotate(6deg);
+  pointer-events: none;
+}
+
+/* A place in the meadow has another game's name close above it, and a car has free track. */
+.km-place > .kids-new { top: 4%; }
+.km-car > .kids-new { top: -9px; right: 0; }
+.kids-new svg { width: 0.95em; height: 0.95em; fill: #F7CB45; }
+
 /* ACTIVE GAME STAGE */
 .kids-stage {
   position: fixed;

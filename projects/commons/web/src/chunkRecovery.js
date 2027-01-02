@@ -1,4 +1,5 @@
 import { newTraceId } from '@cozy/perf/trace.mjs';
+import { isAutomated } from './perf/automated.js';
 import { sender } from './perf/perfClient.js';
 import { wasOptional } from './optionalImport.js';
 
@@ -99,6 +100,8 @@ export function recoverChunkLoad(error, { storage = () => window.sessionStorage,
 // What boot.js put on the screen when its reloads ran out, and could not send itself. It keeps its own time, trace and
 // photo code, so that the code in a photo finds it.
 function reportFailedBoots() {
+  // The sender takes nothing from an automated browser, so a person's reports stay for their next visit.
+  if (isAutomated()) return;
   try {
     const failed = [].concat(JSON.parse(localStorage.getItem(FAILED)) ?? []);
     localStorage.removeItem(FAILED);
