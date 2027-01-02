@@ -76,7 +76,11 @@ const META = {
   mw3: {maps: options({mp_dome: 'Dome', mp_seatown: 'Seatown'}), modes: options({dm: 'Free-for-all', war: 'Team Deathmatch'}), bot_skills: options({easy: 'Easy', normal: 'Normal', hard: 'Hard'}), max_bots: 10, max_players: 8},
   halo: {maps: options({bloodgulch: 'Blood Gulch', hangemhigh: "Hang 'Em High"}), gametypes: options({slayer: 'Slayer', team_slayer: 'Team Slayer'}), bot_skills: ['recruit', 'easy', 'normal', 'heroic', 'veteran', 'legendary'], server: {online: true, tick_ms_avg: 0.7}},
   openbf: {game: 'openbf', protocol: 13, games: options({bf2: 'Battlefront II', bf1: 'Battlefront I'}), eras: options({cw: 'Clone Wars', gcw: 'Galactic Civil War'}), modes: options({con: 'Conquest', ctf: 'Capture the Flag'}),
-    maps: [{id: 'tat2', label: 'Tatooine: Mos Eisley', game: 'bf2', eras: ['cw', 'gcw'], modes: ['con', 'ctf'], mode_eras: {con: ['gcw', 'cw'], ctf: ['gcw']}}, {id: 'bf1_bes2', label: 'Bespin: Cloud City', game: 'bf1', eras: ['cw', 'gcw'], modes: ['con'], mode_eras: {con: ['gcw', 'cw']}}],
+    maps: [
+      ['tat2', 'Tatooine: Mos Eisley', 'bf2', {con: ['gcw', 'cw'], ctf: ['gcw']}], ['bf2_cor1', 'Coruscant: Jedi Temple', 'bf2', {con: ['gcw', 'cw']}],
+      ['bf2_hot1', 'Hoth: Echo Base', 'bf2', {con: ['gcw']}], ['bf2_mus1', 'Mustafar: Refinery', 'bf2', {con: ['gcw', 'cw']}], ['bf2_spa1', 'Space Yavin', 'bf2', {ctf: ['gcw']}],
+      ['bf1_bes2', 'Bespin: Cloud City', 'bf1', {con: ['gcw', 'cw']}], ['bf1_end1', 'Endor: Bunker', 'bf1', {con: ['gcw']}],
+    ].map(([id, label, game, mode_eras]) => ({id, label, game, mode_eras, modes: Object.keys(mode_eras), eras: [...new Set(Object.values(mode_eras).flat())]})),
     difficulties: ['easy', 'normal', 'hard', 'elite'], max_bots: 32, max_players: 8},
   h1: {game: 'h1', runtime: 'h1-mod', maps: options({mp_shipment: 'Shipment', mp_crash: 'Crash'}), gametypes: options({war: 'Team Deathmatch', dm: 'Free-for-All'}),
     bot_difficulties: [{value: 0, label: 'Recruit'}, {value: 1, label: 'Regular'}],

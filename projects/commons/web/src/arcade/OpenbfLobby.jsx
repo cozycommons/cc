@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
+import { Gamepad2, Keyboard } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Radio, RadioGroup } from '@/components/ui/radio';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeNavigate, usePreviewDigest } from './PackagePreview.jsx';
@@ -13,16 +15,18 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import {
-  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
+  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
   useOnReturn, usePageTitle,
 } from './codLobby.jsx';
 import { useCouchGamepads } from './useCouchGamepads.js';
 import OpenbfDaily from './OpenbfDaily.jsx';
+import { CONQUEST_INFO, ERA_INFO, MAP_FILTERS, MODE_INFO, mapInfo } from './openbfMaps.js';
 import { MISSIONS, STORIES, TRAINING, missionNumber, nextMission, storyOf, storyProgress } from './openbfStory.js';
 import MouseSetting from './MouseSetting.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
 import './cod-lobby.css';
+import './openbf-lobby.css';
 
 const DRAFT_KEY = 'cozy.openbf.lobbyDraft';
 const KIND_KEY = 'cozy.openbf.kind';
@@ -33,22 +37,18 @@ const KINDS = [
 ];
 const CONQUEST_KEY = 'cozy.openbf.conquestSide';
 const STORY_KEY = 'cozy.openbf.story';
-const CONQUEST_SIDES = [
-  { id: 'all', label: 'Rebel Alliance' },
-  { id: 'imp', label: 'Galactic Empire' },
-  { id: 'rep', label: 'Republic' },
-  { id: 'cis', label: 'Separatists' },
-];
+const CONQUEST_SIDES = Object.entries(CONQUEST_INFO).map(([id, side]) => ({ id, ...side }));
 const ARMIES = { rep: 'Republic', cis: 'Separatists', all: 'Rebels', imp: 'Empire' };
 const ERA_ARMIES = { cw: ['rep', 'cis'], gcw: ['all', 'imp'] };
 const MIXED_ARMIES = ['rep,imp', 'all,cis', 'rep,all', 'cis,imp'];
 const RULES_KEY = 'cozy.openbf.rules';
 const USUAL_RULES = { couch: '', teams: '', reinforcements: '', time_limit: '', first: '', second: '', any_class: '' };
 const COUCH = [
-  { id: '', label: 'Just you' },
-  { id: '2', label: '2: keyboard and a controller' }, { id: '2,pads', label: '2: a controller each' },
-  { id: '3', label: '3: keyboard and two controllers' }, { id: '3,pads', label: '3: a controller each' },
-  { id: '4', label: '4: keyboard and three controllers' }, { id: '4,pads', label: '4: a controller each' },
+  { id: '', label: 'Just you', keyboards: 1, pads: 0 },
+  ...[2, 3, 4].flatMap((players) => [
+    { id: `${players}`, label: `${players} players`, note: players === 2 ? 'Keyboard and a controller' : `Keyboard and ${players - 1} controllers`, keyboards: 1, pads: players - 1 },
+    { id: `${players},pads`, label: `${players} players`, note: 'A controller each', keyboards: 0, pads: players },
+  ]),
 ];
 const REINFORCEMENTS = [
   { id: '', label: 'Usual' }, { id: '50', label: 'Half' }, { id: '200', label: 'Double' }, { id: '400', label: 'Four times' },
@@ -164,25 +164,112 @@ function Check({ label, checked, disabled, onChange }) {
   );
 }
 
-function BattleSettings({ meta, settings, disabled, onChange }) {
+// The choices stay focusable while a room saves a change, so the keyboard and the controller keep their place.
+function Choice({ label, className = 'cod-tiles', value, options, busy, onChange }) {
+  return (
+    <RadioGroup className={className} aria-label={label} value={String(value ?? '')} onValueChange={(next) => { if (!busy) onChange(next); }}>
+      {options.map(({ id, name, art, icons, label: title, note }) => (
+        <Radio key={id} value={String(id)} aria-label={name} aria-disabled={busy || undefined} className={`cod-tile ${art ? 'openbf-art-tile' : ''}`}>
+          {art && <img src={art} alt="" aria-hidden="true" loading="lazy" decoding="async" width="640" height="360" />}
+          <span>{icons}{title}{note && <> <small>{note}</small></>}</span>
+        </Radio>
+      ))}
+    </RadioGroup>
+  );
+}
+
+function Setup({ title, children }) {
+  return (
+    <section className="halo-card" aria-label={title}>
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function MapPicker({ meta, loaded, value, busy, onChange }) {
+  const [picked, setPicked] = useState('all');
+  const game = gameOf(meta, value);
+  const maps = mapsOf(meta, game).map(({ id, label }) => mapInfo(id, label));
+  const filters = MAP_FILTERS.filter(({ has }) => maps.some(has));
+  const filter = filters.find(({ id }) => id === picked) || MAP_FILTERS[0];
+  return (
+    <Setup title="Map">
+      <SegmentedControl
+        className="cod-modes"
+        aria-label="Game"
+        value={game}
+        onValueChange={(next) => { if (next && !busy) onChange(mapsOf(meta, next)[0].id); }}
+      >
+        {meta.games.filter(({ id }) => id === game || mapsOf(meta, id).length > 0).map(({ id, label }) => (
+          <SegmentedControlItem key={id} value={id} aria-disabled={busy || undefined}>
+            {label}{loaded && <> <small>{mapsOf(meta, id).length} maps</small></>}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+      {loaded && (
+        <div className="openbf-filters" role="group" aria-label="Show maps">
+          {filters.map(({ id, label }) => (
+            <Button key={id} type="button" className="halo-btn" aria-pressed={id === filter.id} onClick={() => setPicked(id)}>{label}</Button>
+          ))}
+        </div>
+      )}
+      {loaded ? (
+        <Choice
+          label="Map"
+          className="cod-tiles openbf-maps"
+          value={value}
+          options={maps.filter(filter.has).map(({ id, label, art, planet, arena, terrain, scale }) => ({
+            id,
+            art,
+            name: [label, terrain, scale].filter(Boolean).join(', '),
+            label: <>{planet && terrain !== 'Space' && <em>{planet}</em>}<strong>{arena}</strong></>,
+            note: terrain && `${terrain} · ${scale}`,
+          }))}
+          busy={busy}
+          onChange={onChange}
+        />
+      ) : (
+        <div className="cod-tiles openbf-maps" aria-hidden="true">{Array.from({ length: 12 }, (_, n) => <i key={n} className="openbf-map-wait" />)}</div>
+      )}
+    </Setup>
+  );
+}
+
+function BattleSettings({ meta, loaded, settings, busy, onChange, children }) {
   const change = (patch) => onChange(snapSettings(meta, settings, patch));
-  const game = gameOf(meta, settings.map);
   return (
     <>
-      <div className="cod-picks">
-        <Pick label="Game" value={game} options={meta.games} disabled={disabled} onChange={(next) => change({ map: mapsOf(meta, next)[0].id })} />
-        <Pick label="Map" value={settings.map} options={mapsOf(meta, game)} disabled={disabled} onChange={(map) => change({ map })} />
-        <Pick label="Mode" value={settings.mode} options={labelled(meta.modes, modesFor(meta, settings.map))} disabled={disabled} onChange={(mode) => change({ mode })} />
-        <Pick label="Era" value={settings.era} options={labelled(meta.eras, erasFor(meta, settings.map, settings.mode))} disabled={disabled} onChange={(era) => change({ era })} />
-        <Pick
+      <MapPicker meta={meta} loaded={loaded} value={settings.map} busy={busy} onChange={(map) => change({ map })} />
+      <Setup title="Mode and era">
+        <Choice
+          label="Mode"
+          value={settings.mode}
+          options={labelled(meta.modes, modesFor(meta, settings.map)).map((mode) => ({ ...mode, note: MODE_INFO[mode.id] }))}
+          busy={busy}
+          onChange={(mode) => change({ mode })}
+        />
+        <Choice
+          label="Era"
+          value={settings.era}
+          options={labelled(meta.eras, erasFor(meta, settings.map, settings.mode)).map((era) => ({ ...era, note: ERA_INFO[era.id]?.short }))}
+          busy={busy}
+          onChange={(era) => change({ era })}
+        />
+      </Setup>
+      <Setup title="Battle rules">
+        <h3>Bots</h3>
+        <Choice
           label="Bots"
+          className="openbf-pills"
           value={settings.bots}
-          options={BOT_COUNTS.map((n) => ({ id: n, label: n === 0 ? 'No bots' : `${n} bots` }))}
-          disabled={disabled}
+          options={BOT_COUNTS.map((n) => ({ id: n, label: n || 'No bots', name: n ? `${n} bots` : undefined }))}
+          busy={busy}
           onChange={(bots) => onChange({ bots: Number(bots) })}
         />
-        <DifficultyPick meta={meta} value={settings.difficulty} disabled={disabled} onChange={onChange} />
-      </div>
+        <DifficultyPick meta={meta} value={settings.difficulty} busy={busy} onChange={onChange} />
+        {children}
+      </Setup>
     </>
   );
 }
@@ -218,15 +305,93 @@ function CustomRules({ meta, settings, rules, disabled, onChange }) {
   );
 }
 
-function DifficultyPick({ meta, value, disabled, onChange }) {
+function DifficultyPick({ meta, value, busy, onChange }) {
   return (
-    <Pick
-      label="Difficulty"
-      value={value}
-      options={meta.difficulties.map((id) => ({ id, label: capitalized(id) }))}
-      disabled={disabled}
-      onChange={(difficulty) => onChange({ difficulty })}
-    />
+    <>
+      <h3>Difficulty</h3>
+      <Choice
+        label="Difficulty"
+        className="openbf-pills"
+        value={value}
+        options={meta.difficulties.map((id) => ({ id, label: capitalized(id) }))}
+        busy={busy}
+        onChange={(difficulty) => onChange({ difficulty })}
+      />
+    </>
+  );
+}
+
+function CouchPick({ value, busy, onChange }) {
+  return (
+    <Setup title="On this screen">
+      <Choice
+        label="On this screen"
+        value={value}
+        options={COUCH.map(({ keyboards, pads, ...seats }) => ({
+          ...seats,
+          name: [seats.label, seats.note].filter(Boolean).join(': '),
+          icons: (
+            <i className="openbf-seats" aria-hidden="true">
+              {keyboards > 0 && <Keyboard />}
+              {Array.from({ length: pads }, (_, n) => <Gamepad2 key={n} />)}
+            </i>
+          ),
+        }))}
+        busy={busy}
+        onChange={onChange}
+      />
+    </Setup>
+  );
+}
+
+const GAME_NAMES = { bf1: 'Battlefront I', bf2: 'Battlefront II' };
+
+const mapSpot = (id, label) => {
+  const { art, game, terrain, scale, tagline, highlights, label: title } = mapInfo(id, label);
+  return { art, game, title, tagline, pills: [terrain, scale], tags: highlights };
+};
+
+function battleFacts({ bots, difficulty }, mode, era, versus) {
+  return [mode, versus ? `${era} (${versus})` : era, bots ? `${bots} bots` : 'No bots', capitalized(difficulty)].join(' · ');
+}
+
+function conquestSpot(side, difficulty) {
+  const { map, about, planets } = CONQUEST_INFO[side];
+  return {
+    ...mapSpot(map), title: 'Galactic Conquest', tagline: about, pills: [], tagsLabel: 'You start with', tags: planets,
+    facts: `${roomFacts({ kind: 'galactic', scenario: side })} · ${capitalized(difficulty)}`,
+  };
+}
+
+// Without a mission the player's place in the story is not known, and the picture is of where it begins.
+function storySpot(mission, saga, difficulty) {
+  if (!mission) return { ...mapSpot(saga.missions[0].id), title: saga.label, tagline: '', pills: [], tags: [], facts: capitalized(difficulty) };
+  return {
+    ...mapSpot(mission), title: MISSIONS.find((m) => m.id === mission).label,
+    facts: `Story · ${MISSIONS.find((m) => m.id === mission).place} · ${capitalized(difficulty)}`,
+  };
+}
+
+function Spotlight({ art, game, title, tagline, pills, tagsLabel, tags, facts }) {
+  return (
+    <div className="openbf-spot">
+      <img key={art} src={art} alt="" aria-hidden="true" loading="eager" fetchPriority="high" width="640" height="360" />
+      <div className="openbf-spot-copy">
+        <p className="openbf-badges">
+          <span className="openbf-game">{GAME_NAMES[game]}</span>
+          {pills.filter(Boolean).map((pill) => <span key={pill}>{pill}</span>)}
+        </p>
+        <h2>{title}</h2>
+        {tagline && <p className="openbf-tagline">{tagline}</p>}
+        {tags.length > 0 && (
+          <div className="openbf-tags">
+            {tagsLabel && <span>{tagsLabel}</span>}
+            <ul>{tags.map((tag) => <li key={tag}>{tag}</li>)}</ul>
+          </div>
+        )}
+        <p className="openbf-facts">{facts}</p>
+      </div>
+    </div>
   );
 }
 
@@ -238,7 +403,7 @@ function storyNote(progress, { unit, missions }, next) {
   return `${missions.filter((m) => progress.done.has(m.id)).length} of ${missions.length} done. Next: ${next.label} (${next.place}).`;
 }
 
-function StoryMissions({ progress, saga, value, disabled, onChange }) {
+function StoryMissions({ progress, saga, value, busy, onChange }) {
   const next = progress && !progress.failed && nextMission(progress, saga);
   const tag = (mission) => {
     if (progress?.done.has(mission.id)) return <span className="halo-tag ready">Done</span>;
@@ -247,11 +412,14 @@ function StoryMissions({ progress, saga, value, disabled, onChange }) {
   return (
     <>
       <p role="status"><strong>{storyNote(progress, saga, next)}</strong></p>
-      <Tiles
+      <Choice
         label={capitalized(saga.unit)}
+        className="cod-tiles openbf-missions"
         value={value}
-        options={saga.missions.map((m) => ({ ...m, note: <><span>{m === TRAINING ? 'Training' : missionNumber(m.id)} · {m.place}</span> {tag(m)}</> }))}
-        disabled={disabled}
+        options={saga.missions.map((m) => ({
+          ...m, art: mapInfo(m.id).art, note: <><span>{m === TRAINING ? 'Training' : missionNumber(m.id)} · {m.place}</span> {tag(m)}</>,
+        }))}
+        busy={busy}
         onChange={onChange}
       />
     </>
@@ -666,6 +834,16 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
     />
   );
 
+  const guest = Boolean(room) && !room.is_host;
+  const inLobbyView = Boolean(session) && !quickPlaying && !roomProblem && (!code || Boolean(room));
+  const named = (list, id) => list.find((item) => item.id === id)?.label || id;
+  // The saved battle shows at once, and its names follow with the list of maps.
+  const spot = playing === 'galactic' ? conquestSpot(room ? settings.scenario : side, settings.difficulty)
+    : playing === 'story' ? storySpot(mission, saga, settings.difficulty)
+      : room ? { ...mapSpot(settings.map, settings.map_label), facts: battleFacts(settings, settings.mode_label, settings.era_label, ERA_INFO[settings.era]?.short) }
+        : !meta ? { ...mapSpot(draft.map), facts: '\u00a0' }
+          : { ...mapSpot(settings.map, named(rules.maps, settings.map)), facts: battleFacts(settings, named(rules.modes, settings.mode), named(rules.eras, settings.era), ERA_INFO[settings.era]?.short) };
+
   return (
     <main className="halo-lobby-page cod-lobby-page openbf-lobby-page" ref={rootRef}>
       <LobbyBar title="Star Wars: Battlefront" />
@@ -673,19 +851,21 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
       <div className="halo-lobby-wrap">
         <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
           <div>
-            <p className="cod-hero-game">Star Wars</p>
+            {!session && <p className="cod-hero-game">Star Wars</p>}
             <h1>Battlefront</h1>
-            <p className="cod-hero-lede">
-              Forty maps from both classic Battlefront games, on the ground and in space. Play with bots, friends or both, or fight
-              through the stories of both games.
-            </p>
+            {!session && (
+              <p className="cod-hero-lede">
+                Forty maps from both classic Battlefront games, on the ground and in space. Play with bots, friends or both, or fight
+                through the stories of both games.
+              </p>
+            )}
           </div>
-          <figure className="cod-hero-art"><ModeArt mode="openbf" thumb={coverOf('openbf')} /></figure>
+          {!session && <figure className="cod-hero-art"><ModeArt mode="openbf" thumb={coverOf('openbf')} /></figure>}
         </header>
 
-        {error && <div className="halo-error" role="alert">{error}{stamp(error)}</div>}
-        {confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
-        {toast && <p className="halo-toast" role="status">{toast}</p>}
+        {!inLobbyView && error && <div className="halo-error" role="alert">{error}{stamp(error)}</div>}
+        {!inLobbyView && confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
+        {!inLobbyView && toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
           <section className="halo-card"><p>Opening Battlefront…</p></section>
@@ -713,54 +893,69 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
           <section className="halo-card"><p>Joining room <code>{code}</code>…</p></section>
         ) : (
           <div className="halo-grid cod-columns">
-            <section className="halo-card halo-card-live" aria-label="Battle">
-              {(!room || room.is_host) && (
+            <section className="openbf-battle" aria-label="Battle">
+              {!guest && (
                 <SegmentedControl
                   className="cod-modes"
                   aria-label="Kind of battle"
                   value={playing}
-                  disabled={busy}
-                  onValueChange={(next) => { if (next) pickKind(next); }}
+                  onValueChange={(next) => { if (next && !busy) pickKind(next); }}
                 >
-                  {KINDS.map(({ id, label }) => <SegmentedControlItem key={id} value={id}>{label}</SegmentedControlItem>)}
+                  {KINDS.map(({ id, label }) => <SegmentedControlItem key={id} value={id} aria-disabled={busy || undefined}>{label}</SegmentedControlItem>)}
                 </SegmentedControl>
               )}
-              {room && !room.is_host ? (
-                <>
-                  <h2>{roomTitle(settings)}</h2>
-                  <p>{roomFacts(settings)} · {capitalized(settings.difficulty)}</p>
-                  <p>{roomNote(room)}</p>
-                  {room.compatible === false && <Link to="/arcade/openbf" className="halo-btn" onClick={() => setKind('battle')}>Start your own battle</Link>}
-                </>
-              ) : playing === 'galactic' ? (
-                <>
+              <Spotlight {...spot} />
+              <div className="openbf-strip">
+                <Button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost}>
+                  {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : playLabel}
+                </Button>
+                <Button type="button" className="halo-btn halo-btn-gold" onClick={invite} disabled={busy || !meta}>{room ? 'Copy invite link' : 'Invite friends'}</Button>
+                {running && room.is_host && <Button type="button" className="halo-btn" onClick={play} disabled={busy}>Restart with these settings</Button>}
+                {error && <div className="halo-error openbf-strip-msg" role="alert">{error}{stamp(error)}</div>}
+                {confirmingBack && <p className="halo-toast openbf-strip-msg" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
+                {toast && <p className="halo-toast openbf-strip-msg" role="status">{toast}</p>}
+              </div>
+              <div className="openbf-notes">
+                {guest && <p>{roomNote(room)}</p>}
+                {guest && room.compatible === false && <Link to="/arcade/openbf" className="halo-btn" onClick={() => setKind('battle')}>Start your own battle</Link>}
+                {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
+                {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
+              </div>
+              {guest ? null : playing === 'galactic' ? (
+                <Setup title="Campaign">
                   <p>
                     Take the galaxy planet by planet, {room ? 'together with your party. The host’s campaign' : 'on your own or with friends. Your campaign'} saves
                     after every battle, and Play goes on from there.
                   </p>
-                  <div className="cod-picks">
-                    <Pick
-                      label="Side"
-                      value={room ? settings.scenario : side}
-                      options={CONQUEST_SIDES}
-                      disabled={busy}
-                      onChange={(next) => { saveMatch(CONQUEST_KEY, { side: next }); setSide(next); if (room) change({ scenario: next }); }}
-                    />
-                    <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
-                  </div>
-                </>
+                  <h3>Side</h3>
+                  <Choice
+                    label="Side"
+                    className="cod-tiles openbf-sides"
+                    value={room ? settings.scenario : side}
+                    options={CONQUEST_SIDES.map(({ id, label, map }) => ({ id, label, art: mapInfo(map).art, note: ERA_INFO[CONQUEST_INFO[id].era].short }))}
+                    busy={busy}
+                    onChange={(next) => { saveMatch(CONQUEST_KEY, { side: next }); setSide(next); if (room) change({ scenario: next }); }}
+                  />
+                  <DifficultyPick meta={rules} value={settings.difficulty} busy={busy} onChange={change} />
+                </Setup>
               ) : story ? (
-                <>
+                <Setup title="Campaign">
                   <p>{saga.about}, one {saga.unit} at a time, {room ? 'side by side with your party' : 'on your own or with friends'}.</p>
-                  <div className="cod-picks">
-                    <Pick label="Story" value={saga.id} options={STORIES} disabled={busy} onChange={pickSaga} />
-                    <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
-                  </div>
-                  <StoryMissions progress={progress} saga={saga} value={mission} disabled={busy} onChange={pickMission} />
-                </>
+                  <h3>Story</h3>
+                  <Choice
+                    label="Story"
+                    className="cod-tiles openbf-sagas"
+                    value={saga.id}
+                    options={STORIES.map(({ id, label, unit, missions }) => ({ id, label, note: `${missions.length} ${unit}s` }))}
+                    busy={busy}
+                    onChange={pickSaga}
+                  />
+                  <DifficultyPick meta={rules} value={settings.difficulty} busy={busy} onChange={change} />
+                  <h3>{capitalized(saga.unit)}</h3>
+                  <StoryMissions progress={progress} saga={saga} value={mission} busy={busy} onChange={pickMission} />
+                </Setup>
               ) : (
-                <>
-                  <BattleSettings meta={rules} settings={settings} disabled={busy || !meta} onChange={change} />
+                <BattleSettings meta={rules} loaded={Boolean(meta)} settings={settings} busy={busy || !meta} onChange={change}>
                   <div className="cod-checks">
                     {!room && <Check label="Heroes" checked={heroes} disabled={busy} onChange={setHeroes} />}
                     <Check label="Awards" checked={settings.awards} disabled={busy} onChange={(awards) => change({ awards })} />
@@ -775,33 +970,15 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                       onChange={changeRules}
                     />
                   )}
-                </>
+                </BattleSettings>
               )}
-              <div className="cod-picks">
-                <Pick
-                  label="On this screen"
-                  value={custom.couch}
-                  options={COUCH}
-                  disabled={busy}
-                  onChange={(couch) => changeRules({ couch })}
-                />
-              </div>
-              {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
-              <Button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost}>
-                {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : playLabel}
-              </Button>
-              {running && room.is_host && (
-                <div className="halo-lobby-actions">
-                  <Button type="button" className="halo-btn" onClick={play} disabled={busy}>Restart with these settings</Button>
-                </div>
-              )}
-              {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
+              <CouchPick value={custom.couch} busy={busy} onChange={(couch) => changeRules({ couch })} />
             </section>
             <div className="cod-lobby-stack">
               {!room && (
                 <OpenbfDaily request={request} session={session} busy={busy} onPlay={(battle) => run(() => openGame({ play: 1, kind: 'instant', heroes: 1, dlc_heroes: 1, awards: 1, cheats: 'none', ...battle }))} />
               )}
-              <PartyPanel room={room} bots={playing === 'battle' ? room?.settings.bots : 0} busy={busy || !meta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+              <PartyPanel room={room} bots={playing === 'battle' ? room?.settings.bots : 0} busy={busy || !meta} onKick={kick} onLeave={leaveRoom}>
                 {padsConnected && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
                 {openRooms}
                 {room?.relay && (
@@ -819,6 +996,20 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                   <MouseSetting {...mouse} />
                 </section>
               )}
+              <section className="halo-card" aria-label="Controls">
+                <h2>Controls</h2>
+                <dl className="openbf-keys">
+                  <div><dt><kbd>V</kbd></dt><dd>First / third person</dd></div>
+                  <div><dt><kbd>RMB</kbd></dt><dd>Zoom (vehicles: secondary fire)</dd></div>
+                  <div><dt><kbd>MMB</kbd> / <kbd>Z</kbd></dt><dd>Grenade (vehicles: zoom)</dd></div>
+                  <div><dt><kbd>Q</kbd> / <kbd>Wheel</kbd></dt><dd>Switch weapon (<kbd>G</kbd> secondary)</dd></div>
+                  <div><dt><kbd>C</kbd> / <kbd>Ctrl</kbd></dt><dd>Crouch, prone or combat roll</dd></div>
+                  <div><dt><kbd>Shift</kbd> / <kbd>R</kbd></dt><dd>Sprint / reload</dd></div>
+                  <div><dt><kbd>E</kbd></dt><dd>Enter vehicle or change class at post</dd></div>
+                  <div><dt><kbd>F1</kbd>–<kbd>F4</kbd></dt><dd>Squad orders (<kbd>F1</kbd> accept hero)</dd></div>
+                  <div><dt><kbd>Esc</kbd></dt><dd>Pause menu and key rebinding</dd></div>
+                </dl>
+              </section>
               {!room && (
                 <section className="halo-card" aria-label="Saves and maps">
                   <h2>Your saves and maps</h2>
