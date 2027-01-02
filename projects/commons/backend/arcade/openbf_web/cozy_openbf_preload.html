@@ -23,14 +23,14 @@
   var PAGE_LOCK = 'openbf-preload';
   var GAME_LOCK = 'openbf:';
   var FILES = '/arcade/w/' + ticket + '/data/maps';
-  var ENGINE = /^\/arcade\/(b\/[0-9a-f]{64}\.(js|wasm)|openbf\/web\/[0-9a-f]{64}\/cozy-openbf\.js)$/;
+  var ENGINE = /^\/arcade\/b\/[0-9a-f]{64}\.(js|wasm)$/;
   var WARM_BATCH = 32;
   var DOWNLOADS = 4;
   var ATTEMPTS = 3;
   var THAW_MS = 180000;
   var KEEP_FREE = 512 * 1048576;
   // The game checks bigger files while it stores them. Here they would have to fit in memory.
-  var MAX_FILE = 64 * 1048576;
+  var MAX_FILE = 96 * 1048576;
   var REPORT_MS = 250;
 
   var lobby = lobbyOrigin(document.referrer);

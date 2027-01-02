@@ -9,7 +9,7 @@ const script = /<script>([\s\S]*)<\/script>/.exec(page)[1];
 const TICKET = `wl.${'a'.repeat(40)}.${'b'.repeat(22)}`;
 const USER = '0b6f3f0e-1111-4222-8333-444455556666';
 const GAME_LOCK = `openbf:${USER}`;
-const ENGINE = [`/arcade/b/${'1'.repeat(64)}.wasm`, `/arcade/b/${'2'.repeat(64)}.js`, `/arcade/openbf/web/${'3'.repeat(64)}/cozy-openbf.js`];
+const ENGINE = [`/arcade/b/${'1'.repeat(64)}.wasm`, `/arcade/b/${'2'.repeat(64)}.js`];
 const MIB = 1048576;
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 const gone = () => Object.assign(new Error('gone'), { name: 'NotFoundError' });
@@ -273,11 +273,23 @@ describe('the hidden page that downloads a Battlefront map', () => {
     expect(full.got()).toEqual(['catalog.json', 'core-a.pak', 'core-b.pak', 'paks.json']);
     expect(posts.at(-1).data).toMatchObject({ cachedMb: 2, totalMb: 4, done: true });
 
-    lib.paks.chunks[2].size = 65 * MIB;
+    lib.paks.chunks[2].size = 97 * MIB;
     lib.files.set('paks.json', Buffer.from(JSON.stringify(lib.paks)));
     const big = server(lib);
     await open({ fetch: big.fetch }).ended();
     expect(big.got()).not.toContain('bes2.pak');
+  });
+
+  it('stores a file as big as the one all Battlefront II maps share', async () => {
+    const lib = library();
+    const data = Buffer.alloc(72 * MIB, 'shared');
+    Object.assign(lib.paks.chunks[3], { size: data.length, sha256: sha(data) });
+    lib.files.set('shared.pak', data);
+    lib.files.set('paks.json', Buffer.from(JSON.stringify(lib.paks)));
+    const { root, posts, ended } = open({ fetch: server(lib).fetch });
+    await ended();
+    expect(stored(root)).toEqual(BES2);
+    expect(posts.at(-1).data.cachedMb).toBe(posts.at(-1).data.totalMb);
   });
 
   it('waits while the Fridge thaws, and gives up when its computer is off', async () => {
@@ -313,7 +325,7 @@ describe('the hidden page that downloads a Battlefront map', () => {
 
   it('asks only for engine files that are named after their contents', async () => {
     const { fetch, calls } = server(library());
-    const engine = ['https://evil.test/x.js', '/arcade/v/1/assets/x.js', `/arcade/b/${'1'.repeat(64)}.html`, '//evil.test/arcade/b/x.js'].join(',');
+    const engine = ['https://evil.test/x.js', '/arcade/v/1/assets/x.js', `/arcade/b/${'1'.repeat(64)}.html`, `/arcade/openbf/web/${'3'.repeat(64)}/cozy-openbf.js`, '//evil.test/arcade/b/x.js'].join(',');
     const { posts, ended } = open({ fetch, hash: `#${new URLSearchParams({ ticket: TICKET, user: USER, engine })}` });
     await ended();
     expect(calls.every(({ url }) => url.startsWith(`/arcade/w/${TICKET}/data/maps`))).toBe(true);

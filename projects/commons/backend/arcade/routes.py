@@ -722,7 +722,6 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "g1r.love": "g1r.love",
     "vendor/three.js": "vendor/three.js",
 }
-OPENBF_LAUNCHER = "cozy-openbf.js"
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",
     ".js": "text/javascript",
@@ -868,16 +867,6 @@ def kids_version_active(digest: str, request: Request):
     return JSONResponse({"active": active}, headers={"Cache-Control": "no-store"})
 
 
-async def _from_any_release(request: Request, find):
-    """What `find` gets from the newest loaded package that has it, or else from the active one."""
-    local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
-    ready = [local] if local else list(packages.loaded.values()) if packages is not None else []
-    found = next((hit for bundle in reversed(ready) if (hit := find(bundle))), None)
-    if not found and not local and packages is not None and (active := await run_in_threadpool(packages.current)):
-        found = find(active)
-    return found
-
-
 @router.get("/b/{blob_sha}.{ext}", include_in_schema=False)
 async def shared_blob(blob_sha: str, ext: str, request: Request):
     """A Kids or Battlefront engine file named after its content alone, so it stays in the browser when a new release still has it."""
@@ -885,19 +874,23 @@ async def shared_blob(blob_sha: str, ext: str, request: Request):
         return _boost_response(request)
     found = None
     if DIGEST.fullmatch(blob_sha) and ext in _BLOB_EXT_MEDIA:
-        found = await _from_any_release(request, lambda bundle: bundle.shared_blobs.get(blob_sha))
+        local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
+        ready = [local] if local else list(packages.loaded.values()) if packages is not None else []
+        found = next((bundle.shared_blobs[blob_sha] for bundle in reversed(ready) if blob_sha in bundle.shared_blobs), None)
+        if not found and not local and packages is not None and (active := await run_in_threadpool(packages.current)):
+            found = active.shared_blobs.get(blob_sha)
     if not found:
         raise HTTPException(404, headers={"Cache-Control": "no-store"})
     return send_file(found[0], _BLOB_EXT_MEDIA[ext], request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
 
 
 def _openbf_address(bundle: Package, path: str) -> str | None:
-    """Where a big Battlefront file stays put between releases, so a release that leaves it alone costs no download."""
-    if sha := bundle.openbf_engine.get(path):
-        return f"/arcade/b/{sha}{PurePosixPath(path).suffix}"
-    name, scripts = bundle.openbf_scripts
-    # It imports its neighbours by relative paths, so it shares an address with them instead of having its own.
-    return f"/arcade/openbf/web/{name}/{OPENBF_LAUNCHER}" if path == OPENBF_LAUNCHER and path in scripts else None
+    """Where a Battlefront engine file stays put between releases, so a release that leaves it alone costs no download.
+
+    Never `cozy-openbf.js`: it imports scripts that only its launch address serves (`matches.PAGE_FILES`).
+    """
+    sha = bundle.openbf_engine.get(path)
+    return f"/arcade/b/{sha}{PurePosixPath(path).suffix}" if sha else None
 
 
 OPENBF_PRELOAD_PAGE = Path(__file__).with_name("openbf_web") / "cozy_openbf_preload.html"
@@ -917,7 +910,7 @@ def openbf_preload_link(response: Response, request: Request, user=Depends(curre
     require_live_user(user, allow_test_accounts=True)
     launch_game(bundle, "openbf")
     ticket = issue_launch_ticket(str(user.id), "openbf", bundle.digest, ttl_seconds=PRELOAD_TICKET_TTL_SECONDS, scope=PRELOAD_SCOPE)
-    files = [address for path in (*OPENBF_ENGINE, OPENBF_LAUNCHER) if (address := _openbf_address(bundle, path))]
+    files = [address for path in OPENBF_ENGINE if (address := _openbf_address(bundle, path))]
     fragment = urlencode({"ticket": ticket["ticket"], "user": str(user.id), "engine": ",".join(files)})
     response.headers["Cache-Control"] = "private, no-store"
     return {"preload_url": f"{public_origin(request)}/arcade/openbf/web/preload#{fragment}", "expires_at": ticket["expires_at"]}
@@ -933,23 +926,6 @@ def openbf_preload_page(request: Request):
         "Cache-Control": "private, no-store", "Content-Security-Policy": policy, "Cross-Origin-Resource-Policy": "same-site",
         "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
     })
-
-
-@router.get("/openbf/web/{name}/{path:path}", include_in_schema=False)
-async def openbf_script(name: str, path: str, request: Request):
-    """One of Battlefront's own scripts. All share a name made from their contents, so their relative imports work."""
-    def find(bundle: Package):
-        current, scripts = bundle.openbf_scripts
-        return (bundle, scripts[path]) if current == name and path in scripts else None
-    found = await _from_any_release(request, find) if DIGEST.fullmatch(name) else None
-    if not found:
-        raise HTTPException(404, headers={"Cache-Control": "no-store"})
-    bundle, sha = found
-    if path in bundle.openbf_engine:
-        return RedirectResponse(_openbf_address(bundle, path), status_code=307, headers=IMMUTABLE_WEB_ENGINE)
-    if sha not in bundle.web_blobs:
-        raise HTTPException(404, headers={"Cache-Control": "no-store"})
-    return send_file(bundle.web_blobs[sha][0], "text/javascript", request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
 
 
 @router.get("/v/{digest}/assets/{key:path}")

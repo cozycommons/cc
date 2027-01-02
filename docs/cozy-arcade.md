@@ -1108,13 +1108,13 @@ The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the l
   as the API process has loaded it. Opening the game loads it, so the guest's own `/launch` is the last check. Quick Play
   skips a room that differs, and its page says why until the host presses Play again.
 - **Downloads between releases:** `pkg/game_bg.wasm` and `pkg/game.js` redirect from the launch ticket to
-  `/arcade/b/{sha256}`. `cozy-openbf.js` imports its neighbours by relative paths, so it goes to
-  `/arcade/openbf/web/{name}/`, where `name` is a hash of all of Battlefront's own scripts. Browsers keep both for a
-  year, so a release that leaves these files alone costs players no download.
+  `/arcade/b/{sha256}`. Browsers keep both for a year, so a release that leaves them alone costs players no download.
+  `cozy-openbf.js` stays at the launch address, because it imports `cozy-session.mjs`, `cozy-range-stream.mjs` and
+  `cozy-sha256.mjs` by relative paths, and Commons serves those only there (`PAGE_FILES` in `matches.py`).
 - **Downloads before Play:** `openbfPreload.jsx` embeds `/arcade/openbf/web/preload` (`cozy_openbf_preload.html`) hidden,
   a second after a map is picked. It puts the map's files in the same browser store (`openbf/`) as `cozy-openbf.js` in
   the `arcade-games` repository, so change the two together. It checks every file's SHA-256, leaves 512 MB free, and
-  leaves files over 64 MB to the game.
+  leaves files over 96 MB to the game.
   - It stops when any tab holds a game lock (`openbf:{user}`), and takes that lock itself only to move a finished file
     in. The lobby removes the frame before it opens the game.
   - `POST /arcade/openbf/preload` mints its address. The ticket in it has the scope `preload`, lasts 30 minutes, and only

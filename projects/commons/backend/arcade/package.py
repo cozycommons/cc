@@ -104,15 +104,6 @@ class Package:
         return {sha: found for sha, found in self.web_blobs.items() if sha in shas}
 
     @cached_property
-    def openbf_scripts(self) -> tuple[str, dict[str, str]]:
-        """Battlefront's own scripts (path -> sha256), and one name for them all that changes only when one of them does."""
-        root = self._openbf_root
-        scripts = {key.removeprefix(root): entry["file"] for key, entry in self.manifest.get("assets", {}).items()
-                   if root and key.startswith(root) and key.endswith((".js", ".mjs"))}
-        listing = "".join(f"{path}\n{sha}\n" for path, sha in sorted(scripts.items()))
-        return hashlib.sha256(listing.encode("utf-8")).hexdigest(), scripts
-
-    @cached_property
     def openbf_engine(self) -> dict[str, str]:
         """Battlefront's engine files (path -> sha256). They import nothing by a relative path, so any address will do."""
         assets, root = self.manifest.get("assets", {}), self._openbf_root
