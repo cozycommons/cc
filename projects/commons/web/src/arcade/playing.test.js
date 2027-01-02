@@ -102,3 +102,24 @@ it('forgets what is old, damaged or from the future', async () => {
     expect(await takeKilledGame()).toBeNull();
   }
 });
+
+it('keeps no note of an automated game, and leaves a person\'s note for their next visit', async () => {
+  stop = startPlaying(FACTS);
+  die();
+  const left = localStorage.getItem(NOTE);
+  vi.advanceTimersByTime(60_000);
+
+  const request = vi.fn(async () => {});
+  vi.stubGlobal('navigator', {onLine: true, webdriver: true, locks: {request, query: async () => ({held: []})}});
+  expect(await takeKilledGame()).toBeNull();
+  stop = startPlaying({...FACTS, launchId: 'launch-2'});
+  vi.advanceTimersByTime(40_000);
+  window.dispatchEvent(new Event('pagehide'));
+  stop();
+  stop = null;
+  expect(request).not.toHaveBeenCalled();
+  expect(localStorage.getItem(NOTE)).toBe(left);
+
+  vi.unstubAllGlobals();
+  expect(await takeKilledGame()).toMatchObject({report: {outcome: 'killed', trace: FACTS.trace}});
+});

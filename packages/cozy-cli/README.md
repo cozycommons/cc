@@ -153,8 +153,8 @@ arrived, and freezing the same day twice changes nothing. A missed day can be ar
 
 `slo --live` opens the page as the [test account](../../docs/test-accounts.md), with `scripts/cozy-tester.py` and this
 computer's key. The single-use sign-in link goes from a private file straight into a new Chrome profile, and both are deleted. It
-is never printed, passed as an argument, or left in an error. The run's loads count in the load reports like any other
-player's.
+is never printed, passed as an argument, or left in an error. The run reads the page's load reports and stops
+them in Chrome, so its loads do not count as a player's.
 
 ## Tests
 

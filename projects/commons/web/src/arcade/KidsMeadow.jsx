@@ -1,9 +1,10 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {BalloonArt, CabooseArt, CarArt, CloudArt, DuckArt, EngineArt, FlowerArt, FrogArt, PLACES, POKEMON, SunMoonArt} from './kidsArt.jsx';
 import {KIDS_SOUNDS, playNote, setKidsMuted, unlockKidsSound} from './kidsSounds.js';
+import KidsNewBadge from './KidsNewBadge.jsx';
 import KidsTree from './KidsTree.jsx';
 import KidsWorld from './KidsWorld.jsx';
-import {countPlay, keepFavourites, loadTrain, pickTrain, today} from './kidsTrain.js';
+import {countPlay, isNewGame, keepFavourites, loadTrain, pickTrain, today} from './kidsTrain.js';
 import {playerAssetUrl} from './playerOrigin';
 import './kids-meadow.css';
 
@@ -52,17 +53,20 @@ function Toy({className, label, onPoke, children, ...rest}) {
 }
 
 function GameButton({className, game, opening, busy, onPlay, onWarm, children}) {
+  const fresh = isNewGame(game.id);
   return (
     <button
       type="button"
       className={`${className}${opening ? ' is-opening' : ''}`}
       aria-label={`Play ${game.title}`}
+      aria-description={fresh ? 'New' : undefined}
       aria-disabled={busy}
       onPointerDown={(event) => { event.stopPropagation(); onWarm?.(game); }}
       onClick={() => onPlay(game)}
     >
       {children}
       <span className="km-sign">{game.title}</span>
+      {fresh && <KidsNewBadge />}
     </button>
   );
 }

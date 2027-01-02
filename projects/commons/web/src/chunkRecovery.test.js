@@ -262,6 +262,23 @@ it.each([['with a retry to report', true], ['with none', false]])('tells Perf la
   expect(emit.mock.calls[0][0]).toEqual(held);
 });
 
+it('keeps a failed page of a person through an automated visit', async () => {
+  spendReloads();
+  bootDocument().entryMissing();
+  await vi.advanceTimersByTimeAsync(60_000);
+  const before = localStorage.getItem(FAILED);
+  expect(kept()).toHaveLength(1);
+  Object.defineProperty(navigator, 'webdriver', { configurable: true, value: true });
+  try {
+    (await freshDocument()).installChunkRecovery()();
+    expect(localStorage.getItem(FAILED)).toBe(before);
+  } finally {
+    delete navigator.webdriver;
+  }
+  (await freshDocument()).installChunkRecovery()();
+  expect(localStorage.getItem(FAILED)).toBeNull();
+});
+
 it('waits for another page where the policy allows no Perf address, and counts offline as offline', async () => {
   for (const pathname of ['/account', '/fridge', '/oauth/consent']) {
     expect(credentialPage(pathname)).toBe(true);

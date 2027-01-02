@@ -462,8 +462,9 @@ async function openChromium() {
   const chrome = CHROMES.find((path) => existsSync(path));
   if (!chrome) throw new Unavailable('Chrome was not found. Set CHROME_PATH.');
   const profile = mkdtempSync(join(tmpdir(), 'arcade-chaos-'));
+  // Arcade reports nothing from a browser that says it is automated, and the drill reads those reports on loopback.
   const child = spawn(chrome, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-extensions',
+    '--headless=new', '--disable-blink-features=AutomationControlled', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-extensions',
     '--disable-background-networking', '--disable-component-update', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows', '--enable-unsafe-swiftshader', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank',
   ], {stdio: ['ignore', 'ignore', 'pipe']});
@@ -585,6 +586,8 @@ async function openWebkit() {
     version: `WebKit ${browser.version()}`,
     async visitor(world) {
       const context = await browser.newContext({viewport: {width: 390, height: 844}, deviceScaleFactor: 2, isMobile: true, hasTouch: true});
+      // WebKit has no switch for what Chrome's `AutomationControlled` turns off.
+      await context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false}));
       await context.addInitScript(world.before);
       const tab = async () => {
         await context.setOffline(false);

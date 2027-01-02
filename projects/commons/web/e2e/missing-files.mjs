@@ -54,7 +54,8 @@ async function visit({path = '/arcade/kids', size = [390, 664], gone = () => fal
   const js = async (expression) => (await tab.send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true})).result.value;
   await tab.send('Page.enable');
   await tab.send('Emulation.setDeviceMetricsOverride', {width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false});
-  await tab.send('Page.addScriptToEvaluateOnNewDocument', {source: `Element.prototype.requestPointerLock = () => Promise.reject(new Error('Not in tests')); if (location.protocol === 'http:') {${before}}`});
+  // The page sends Perf nothing from a browser that says it is automated, and this run checks those reports.
+  await tab.send('Page.addScriptToEvaluateOnNewDocument', {source: `Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false}); Element.prototype.requestPointerLock = () => Promise.reject(new Error('Not in tests')); if (location.protocol === 'http:') {${before}}`});
   await tab.send('Page.navigate', {url: origin + path});
   const until = async (expression, what, limit = 40_000) => {
     for (const end = Date.now() + limit; Date.now() < end; await sleep(100)) if (await js(expression).catch(() => false)) return;

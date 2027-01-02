@@ -162,6 +162,9 @@
   let stores = true;
   let sending = false;
 
+  // An agent or test browser still gets its screen and photo code, and keeps and sends nothing.
+  const automated = navigator.webdriver === true;
+
   const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
   function photoCode(stage, errorClass) {
@@ -246,7 +249,7 @@
 
   // Nothing is sent, and nothing asked, while no failure waits.
   async function flush() {
-    if (page || !ingest || sending) return;
+    if (page || !ingest || automated || sending) return;
     sending = true;
     try {
       for (let [next] = waiting(); next; [next] = waiting()) {
@@ -270,7 +273,7 @@
   }
 
   function emit(incident, found) {
-    if (!ingest) return;
+    if (!ingest || automated) return;
     let device;
     try { device = deviceFacts(); } catch {}
     const event = {

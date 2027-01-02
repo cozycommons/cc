@@ -12,6 +12,8 @@ import {CliError, redact} from './result.mjs';
 const PATH = '/arcade/kids';
 const SIGN_IN_MS = 30_000;
 const TESTER_MS = 60_000;
+// This run reads the page's reports as the page makes them. None may arrive, or it would count as a player.
+const REPORTS = ['*/arcade/telemetry/load*', '*/arcade/*/performance/*', '*perf-ingest.cozycommons.dev*'];
 const LOST = ['stuck', 'unsure', 'session_error', 'session_timeout', 'shelf_error'];
 
 async function signInLink({python, tester}) {
@@ -60,6 +62,7 @@ export async function runLive({site, game, viewport, cache, sloMs, chrome: chrom
   chrome.listen(({method, params, sessionId}) => {
     if (method === 'Target.attachedToTarget') {
       for (const domain of ['Runtime', 'Network']) void chrome.send(`${domain}.enable`, {}, params.sessionId).catch(() => {});
+      void chrome.send('Network.setBlockedURLs', {urls: REPORTS}, params.sessionId).catch(() => {});
     }
     if (method === 'Runtime.exceptionThrown') keep(problems.page_errors, params.exceptionDetails.exception?.description || params.exceptionDetails.text);
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') keep(problems.console_errors, params.args.map((arg) => arg.value ?? arg.description ?? '').join(' '));
@@ -93,6 +96,7 @@ export async function runLive({site, game, viewport, cache, sloMs, chrome: chrom
 
   try {
     await Promise.all(['Page', 'Runtime', 'Network'].map((domain) => chrome.page(`${domain}.enable`)));
+    await chrome.page('Network.setBlockedURLs', {urls: REPORTS});
     await chrome.page('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: false, flatten: true});
     await chrome.page('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false});
     note('Signing in as the test account');

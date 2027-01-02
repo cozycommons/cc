@@ -189,7 +189,7 @@ describe('a game page that no launcher frames', () => {
   const BUILD = '5a7d1c7653f0';
 
   // `answer` is what the ingest says, or a function that throws as a browser without a network does.
-  function alone({toy = '', answer = {ok: true, status: 200}, ingest = INGEST, online = true, kept, trace, storage = true} = {}) {
+  function alone({toy = '', answer = {ok: true, status: 200}, ingest = INGEST, online = true, kept, trace, storage = true, webdriver} = {}) {
     const sent = [];
     const reply = {now: answer};
     page = new JSDOM(`<div id="cozy-load"><template>${COVER}</template></div>
@@ -203,6 +203,7 @@ describe('a game page that no launcher frames', () => {
           return typeof reply.now === 'function' ? reply.now() : reply.now;
         });
         Object.defineProperty(window.navigator, 'onLine', {get: () => online});
+        if (webdriver !== undefined) Object.defineProperty(window.navigator, 'webdriver', {get: () => webdriver});
         if (trace !== undefined) window.crypto.getRandomValues = (bytes) => bytes.fill(trace);
         if (kept) window.localStorage.setItem(OUTBOX, typeof kept === 'string' ? kept : JSON.stringify(kept));
         if (!storage) Object.defineProperty(window, 'localStorage', {get() { throw new Error('refused'); }});
@@ -227,6 +228,27 @@ describe('a game page that no launcher frames', () => {
     expect(sent).toEqual([]);
     expect(outbox()).toBeNull();
     expect(code()).toBeNull();
+  });
+
+  it('reports nothing from an automated browser, which still gets its screen', async () => {
+    const waiting = [{v: 1, id: 'a'.repeat(16), at: Date.now()}];
+    const {window, sent, outbox, code, cover} = alone({webdriver: true, kept: waiting});
+    const ready = vi.fn();
+    window.addEventListener('cozy-load-ready', ready);
+    window.cozyLoad.ready();
+    window.cozyLoad.fail('The game stopped.');
+    window.dispatchEvent(new window.Event('online'));
+    await settle();
+    expect(sent).toEqual([]);
+    expect(outbox()).toEqual(waiting);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(cover().classList.contains('is-failed')).toBe(true);
+    expect(read(code())).toMatch(/^CZ-/);
+    window.close();
+    const person = alone({webdriver: false});
+    person.window.cozyLoad.fail('The game stopped.');
+    await settle();
+    expect(person.sent).toHaveLength(1);
   });
 
   it('shows a code that a phone can read, and reports that same code with what the page saw', async () => {

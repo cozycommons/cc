@@ -141,6 +141,26 @@ describe('KidsArcade', () => {
     }
   });
 
+  it.each([['a short shelf', 0], ['the train and the world', 20]])('marks only the new games, on %s', async (_name, others) => {
+    const [, restore] = withLongShelf(others);
+    const fresh = ['element-sandbox', 'color-pour', 'hill-bike', 'giant-garden'];
+    shared.bundle.games.push(...[...fresh, 'choo-choo'].map((id) => ({id, title: id, kind: 'web_bundle', group: 'Kids'})));
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await screen.findAllByRole('button', {name: 'Play color-pour'});
+      const buttons = screen.getAllByRole('button', {name: /^Play /});
+      const marked = buttons.filter((button) => button.querySelector('.kids-new'));
+      expect([...new Set(marked.map((button) => button.getAttribute('aria-label')))].sort()).toEqual(fresh.map((id) => `Play ${id}`).sort());
+      expect(marked).toEqual(buttons.filter((button) => fresh.includes(button.getAttribute('aria-label').slice(5))));
+      for (const button of marked) {
+        expect(button).toHaveAttribute('aria-description', 'New');
+        expect(button.querySelector('.kids-new')).toHaveTextContent('NEW');
+      }
+    } finally {
+      restore();
+    }
+  });
+
   it('travels down from the train or a pull, and back up', async () => {
     const [, restore] = withLongShelf(20);
     const trips = [];
@@ -1422,6 +1442,68 @@ describe('KidsArcade', () => {
     await waitFor(() => expect(telemetryPosts.some((p) => p.game === '_shelf' && p.outcome === 'ready')).toBe(true));
     const shelfReport = telemetryPosts.find((p) => p.game === '_shelf' && p.outcome === 'ready');
     expect(shelfReport.reloads).toBeGreaterThanOrEqual(1);
+  });
+
+  describe('in an automated browser', () => {
+    const PENDING = 'arcade.kids.pendingLoad.v1';
+    const RELOADS = 'arcade.kids.reloads.v1';
+    const NOTE = 'cozy-kids-playing';
+    const automate = (on) => Object.defineProperty(navigator, 'webdriver', {configurable: true, value: on});
+    const open = () => render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const launch = async () => {
+      fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+      return screen.findByTitle('Big Kitchen game');
+    };
+    const sent = () => fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/telemetry/load')).map(([, {body}]) => JSON.parse(body));
+    afterEach(() => { delete navigator.webdriver; });
+
+    it('leaves nothing of an interrupted launch for the next person', async () => {
+      automate(true);
+      const robot = open();
+      await launch();
+      act(() => { window.dispatchEvent(new Event('pagehide')); });
+      for (const key of [PENDING, RELOADS, NOTE]) expect(localStorage.getItem(key)).toBeNull();
+      robot.unmount();
+      expect(sent()).toEqual([]);
+
+      automate(false);
+      open();
+      await waitFor(() => expect(sent()).toMatchObject([{game: '_shelf', outcome: 'ready', reloads: 0}]));
+    });
+
+    it('leaves the interrupted launch and the killed game of a person for their next visit', async () => {
+      const trace = '4f3a91c07be2d568';
+      const now = Date.now();
+      const held = {
+        [PENDING]: JSON.stringify({launchId: 'person-1', game: 'pizza-oven', entrySource: 'shelf', group: 'kids', startedAt: now - 1000, retries: 0, trace}),
+        [RELOADS]: JSON.stringify([now - 1000]),
+        [NOTE]: JSON.stringify({launchId: 'person-0', game: 'marble-run', trace, startedAt: now - 120_000, lastAliveAt: now - 60_000}),
+      };
+      Object.entries(held).forEach(([key, value]) => localStorage.setItem(key, value));
+      const unchanged = () => Object.entries(held).forEach(([key, value]) => expect(localStorage.getItem(key)).toBe(value));
+      automate(true);
+      const robot = open();
+      const frame = await launch();
+      unchanged();
+      act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-painted'}})); });
+      unchanged();
+      fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+      await waitFor(() => expect(screen.queryByTitle('Big Kitchen game')).toBeNull());
+      robot.unmount();
+      unchanged();
+      expect(sent()).toEqual([]);
+
+      automate(false);
+      const spy = vi.spyOn(reporter, 'loadReport');
+      try {
+        open();
+        await waitFor(() => expect(spy.mock.calls.map(([{report}]) => [report.outcome, report.game])).toEqual(
+          expect.arrayContaining([['reloaded', 'pizza-oven'], ['killed', 'marble-run']])));
+        expect(localStorage.getItem(NOTE)).toBeNull();
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   it('refreshes an expired token on 401 and launches the game without showing an error', async () => {

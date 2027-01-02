@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe, expect, it} from 'vitest';
-import {onShelf, pickTrain, today} from './kidsTrain.js';
+import {isNewGame, NEW_GAMES, onShelf, pickTrain, today} from './kidsTrain.js';
 
 const cars = (count) => Array.from({length: count}, (_, i) => ({key: `g${i}`}));
 const keys = (train) => train.cars.map(({key}) => key);
@@ -46,6 +46,19 @@ describe('pickTrain', () => {
     expect(onShelf({id: 'bath-time'}, 'all')).toBe(false);
     expect(onShelf({id: 'bath-time'}, 'toddler')).toBe(true);
     expect(onShelf({id: 'toy-claw'}, 'all')).toBe(false);
+  });
+
+  it('has the made-over games on the shelf, in order and marked new', () => {
+    for (const id of ['color-pour', 'hill-bike']) {
+      expect(onShelf({id}, 'all')).toBe(true);
+      expect(isNewGame(id)).toBe(true);
+    }
+    expect([...NEW_GAMES].every((id) => onShelf({id}, 'all'))).toBe(true);
+    expect(['choo-choo', 'toy-claw', undefined].some(isNewGame)).toBe(false);
+    const shuffled = ['element-sandbox', 'pin-rescue', 'hill-bike', 'g1', 'color-pour', 'giant-garden', 'rocket-ride', 'choo-choo', 'g2'].map((key) => ({key}));
+    const plays = {'giant-garden': 4, 'color-pour': 3, 'hill-bike': 2, 'element-sandbox': 1};
+    const train = pickTrain(shuffled, {plays, favourites: []}, 0);
+    expect(keys(train).filter(isNewGame)).toEqual(['giant-garden', 'color-pour', 'hill-bike', 'element-sandbox']);
   });
 
   it('changes the day at local midnight', () => {

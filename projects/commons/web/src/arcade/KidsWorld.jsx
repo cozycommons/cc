@@ -1,7 +1,8 @@
 import React, {memo, useEffect, useRef, useState} from 'react';
 import {FriendArt, FriendFace, GameArt, MoonPartyArt, PeekersArt, WORLD_ART} from './kidsArt.jsx';
 import {KIDS_SOUNDS} from './kidsSounds.js';
-import {keepFriends, loadFriends} from './kidsTrain.js';
+import KidsNewBadge from './KidsNewBadge.jsx';
+import {isNewGame, keepFriends, loadFriends} from './kidsTrain.js';
 import {playerAssetUrl} from './playerOrigin';
 import './kids-world.css';
 
@@ -88,12 +89,14 @@ function KidsWorld({cars, day, openingId, onPlay, onWarm, onOpenFridge}) {
                     type="button"
                     className={`kw-game${game && openingId === game.id ? ' is-opening' : ''}`}
                     aria-label={game ? `Play ${game.title}` : item.label}
+                    aria-description={game && isNewGame(game.id) ? 'New' : undefined}
                     aria-disabled={Boolean(openingId)}
                     onPointerDown={() => game && onWarm?.(game)}
                     onClick={() => (game ? onPlay(game, 'pop') : onOpenFridge(item))}
                   >
                     <GameArt id={game?.id} thumb={playerAssetUrl(game?.thumb_url)} />
                     <span className="km-sign">{game ? game.title : item.label}</span>
+                    {game && isNewGame(game.id) && <KidsNewBadge />}
                   </button>
                 </li>
               ))}

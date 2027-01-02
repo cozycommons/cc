@@ -1,3 +1,4 @@
+import {isAutomated} from './automated.js';
 import {browserLabel, buildSha} from './incident.js';
 import {reporter} from './perfReports.js';
 
@@ -31,6 +32,7 @@ export const packageDigest = (version) => (/^[0-9a-f]{64}$/.test(version || '') 
 // Drops empty fields: the API takes a missing value, but not a null one it does not expect. It does not know `stages`,
 // and neither that nor `forensics` goes to it.
 export function postLoadReport({api, token, report, stages, forensics}) {
+  if (isAutomated()) return;
   const facts = Object.fromEntries(Object.entries({connection: connectionType(), browser: browserLabel(), build: buildSha(), ...report})
     .filter(([, value]) => value !== null && value !== undefined)
     .map(([key, value]) => [key, key.endsWith('_ms') ? Math.round(Math.min(300_000, Math.max(0, value))) : value]));

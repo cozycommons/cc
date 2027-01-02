@@ -1,5 +1,6 @@
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
 import {newTraceId} from '@cozy/perf/trace.mjs';
+import {isAutomated} from './automated.js';
 import {scrub} from './forensics.js';
 import {sender} from './perfClient.js';
 
@@ -114,11 +115,12 @@ export function createReporter(to) {
   return {
     /** Sends what an earlier visit could not. */
     flush({api, token}) {
+      if (isAutomated()) return;
       auth = {api, token};
       to.flush();
     },
     loadReport({api, token, report, stages, forensics}) {
-      if (!to.on) return;
+      if (!to.on || isAutomated()) return;
       auth = {api, token};
       const [status, stage, errorClass] = OUTCOMES[report.outcome] || [];
       if (!status) return;
@@ -136,7 +138,7 @@ export function createReporter(to) {
       to.emit(Object.fromEntries(Object.entries(event).filter(([, value]) => value !== null && value !== undefined)));
     },
     playIncident({api, token, report, forensics} = {}) {
-      if (!to.on || !report) return;
+      if (!to.on || !report || isAutomated()) return;
       auth = {api, token};
       const event = {
         trace: typeof report.trace === 'string' && TRACE_RE.test(report.trace) ? report.trace : newTraceId(),
