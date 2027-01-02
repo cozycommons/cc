@@ -10,6 +10,10 @@ const SCOPE_LABELS = {
   'commons:edit': 'Save changes you confirm in the projects you enable',
 };
 
+// Our own apps portal. Supabase sends a code only to an address registered for the client, so
+// approving without asking can sign someone in there and nowhere else.
+const APPS_PORTAL_CALLBACK = 'https://apps.cozycommons.dev/_commons/callback';
+
 function redirectBrowser(value) {
   window.location.assign(value);
 }
@@ -83,6 +87,11 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
     finally { deciding.current = false; if (mounted.current) setBusy(false); }
   };
 
+  const appsPortal = details?.redirect_uri === APPS_PORTAL_CALLBACK && details.authorization_id === authorizationId;
+  const decideRef = useRef(decide);
+  decideRef.current = decide;
+  useEffect(() => { if (appsPortal) decideRef.current(true); }, [appsPortal]);
+
   const login = async () => {
     setBusy(true); setError('');
     try { await signIn(); }
@@ -94,10 +103,11 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
   return <main className="cc-oauth-page"><section className="cc-oauth-card" aria-label="Application connection">
     {isTestAccount && <p role="alert" className="cc-oauth-error">Test accounts cannot authorize external MCP connections. Sign in with your regular Google account instead.</p>}
     <a className="cc-oauth-brand" href="/">COZY COMMONS</a>
-    <h1>Connect an application</h1>
+    <h1>{validRequest && !loading && !user ? 'Sign in to Cozy Commons' : appsPortal && !error ? 'Opening Cozy Apps' : 'Connect an application'}</h1>
     {!validRequest ? <p role="alert">Missing or invalid connection request. Start the connection from your agent.</p>
       : loading ? <p role="status">Checking sign-in…</p>
-        : !user ? <><p>Sign in to review this connection request.</p><button className="cc-oauth-button" disabled={busy} onClick={login}>Sign in</button></>
+        : !user ? <><p>Sign in to continue.</p><button className="cc-oauth-button" disabled={busy} onClick={login}>Sign in</button></>
+          : appsPortal && !error ? <p role="status">Signing you in…</p>
           : ready ? <>
             <p><strong>{details.client.name || details.client.client_name || details.client.id || details.client.client_id}</strong> is requesting access to your Cozy Commons account.</p>
             <p className="cc-oauth-account">{user.email}</p>

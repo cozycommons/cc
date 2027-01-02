@@ -76,6 +76,43 @@ describe('OAuth consent', () => {
     expect(auth.supabase.auth.oauth.approveAuthorization).not.toHaveBeenCalled();
   });
 
+  describe('for the apps portal', () => {
+    const callback = 'https://apps.cozycommons.dev/_commons/callback';
+    beforeEach(() => {
+      auth.supabase.auth.oauth.getAuthorizationDetails.mockResolvedValue({ data: { ...details, redirect_uri: callback }, error: null });
+      auth.supabase.auth.oauth.approveAuthorization.mockResolvedValue({ data: { redirect_url: `${callback}?code=code-1` }, error: null });
+    });
+
+    it('signs in without asking', async () => {
+      openConsent();
+      await waitFor(() => expect(redirect).toHaveBeenCalledWith(`${callback}?code=code-1`));
+      expect(auth.supabase.auth.oauth.approveAuthorization).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it.each([`${callback}/`, `${callback}?next=x`, 'https://apps.cozycommons.dev.evil.test/_commons/callback', 'http://apps.cozycommons.dev/_commons/callback'])('still asks for a lookalike: %s', async (redirect_uri) => {
+      auth.supabase.auth.oauth.getAuthorizationDetails.mockResolvedValue({ data: { ...details, redirect_uri }, error: null });
+      openConsent();
+      expect(await screen.findByRole('button', { name: 'Allow connection' })).toBeInTheDocument();
+      expect(auth.supabase.auth.oauth.approveAuthorization).not.toHaveBeenCalled();
+    });
+
+    it('never approves for a test account', async () => {
+      auth.user = { ...details.user, app_metadata: { commons_test_account: true } };
+      openConsent();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Test accounts cannot');
+      expect(auth.supabase.auth.oauth.approveAuthorization).not.toHaveBeenCalled();
+    });
+
+    it('offers the button when signing in fails', async () => {
+      auth.supabase.auth.oauth.approveAuthorization.mockResolvedValueOnce({ data: null, error: new Error('Network unavailable.') });
+      openConsent();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Network unavailable');
+      fireEvent.click(screen.getByRole('button', { name: 'Allow connection' }));
+      await waitFor(() => expect(redirect).toHaveBeenCalledWith(`${callback}?code=code-1`));
+    });
+  });
+
   it('rejects unsafe redirect schemes', async () => {
     auth.supabase.auth.oauth.getAuthorizationDetails.mockResolvedValue({ data: { redirect_url: 'javascript:alert(1)' }, error: null });
     openConsent();
