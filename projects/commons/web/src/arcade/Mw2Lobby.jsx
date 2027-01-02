@@ -88,7 +88,6 @@ import './mw2-lobby.css';
 const MATCH_KEY = 'arcade.mw2.x360.match';
 const DEFAULT_CLIENT_URL = '/arcade/mw2/web/';
 const EXPECTED_FRIDGE_LABELS = ['mw2-web', 'mw2-game', 'mw2-tu6', 'mw2-360'];
-const MAX_VISIBLE_BOT_ROWS = 6;
 
 export const MW2_MAPS = [
   { id: 'mp_rust', label: 'Rust', callouts: ['Oil Tower', 'Pipe', 'Container', 'Fuel Tank'] },
@@ -283,7 +282,15 @@ const MAP_FILTERS = [
   { id: 'large', label: 'Large' },
 ];
 
-const BOT_PRESETS = [0, 1, 2, 4, 6, 8, 10];
+const BOT_PRESETS = [0, 1, 2, 4, 6, 8, 11, 14, 17];
+
+const BOT_DIFFICULTIES = [
+  { id: 'mixed', label: 'Mixed', subtitle: 'Pub lobby variance' },
+  { id: 'recruit', label: 'Recruit' },
+  { id: 'regular', label: 'Regular' },
+  { id: 'hardened', label: 'Hardened' },
+  { id: 'veteran', label: 'Veteran' },
+];
 
 const CLASSIC_PRESETS = [
   {
@@ -296,8 +303,8 @@ const CLASSIC_PRESETS = [
   {
     id: '6v6-terminal-tdm',
     label: '6v6 Terminal TDM',
-    detail: 'Terminal · TDM · 10 Regular',
-    patch: { map: 'mp_terminal', gametype: 'war', bots: 10, bot_difficulty: 'regular' },
+    detail: 'Terminal · TDM · 11 Regular',
+    patch: { map: 'mp_terminal', gametype: 'war', bots: 11, bot_difficulty: 'regular' },
     localPlayers: 1,
   },
   {
@@ -372,13 +379,29 @@ const BOT_PERSONA_PROFILES = {
     callsign: { clanTag: 'RU', titleId: 'intervention', emblemId: 'radiation' },
     favoriteClass: 'Intervention (Blue Tiger) · Sleight of Hand Pro · Steady Aim Pro',
   },
-  Roach_141: {
-    id: 'roach-141',
+  Roach_TF141: {
+    id: 'roach-tf141',
     faction: 'tf141',
     prestige: 4,
     rank: 58,
     callsign: { clanTag: '141', titleId: 'snow-patrol', emblemId: 'shield' },
     favoriteClass: 'FAMAS (Arctic) · Marathon Pro · Steady Aim Pro',
+  },
+  Gaz_SAS: {
+    id: 'gaz-sas',
+    faction: 'tf141',
+    prestige: 6,
+    rank: 67,
+    callsign: { clanTag: 'SAS', titleId: 'joint-ops', emblemId: 'claymore' },
+    favoriteClass: 'MP5K (Urban) · Sleight of Hand Pro · Ninja Pro',
+  },
+  Shepherd_6: {
+    id: 'shepherd-6',
+    faction: 'tf141',
+    prestige: 10,
+    rank: 70,
+    callsign: { clanTag: 'GEN', titleId: 'gold-deagle', emblemId: 'gold-deagle' },
+    favoriteClass: 'ACR (Desert) · Stopping Power Pro · SitRep Pro',
   },
   Nikolai_RU: {
     id: 'nikolai-ru',
@@ -388,21 +411,61 @@ const BOT_PERSONA_PROFILES = {
     callsign: { clanTag: 'AIR', titleId: 'prestige-master', emblemId: 'wings' },
     favoriteClass: 'M4A1 (Digital) · Bling Pro · Hardline Pro',
   },
-  Foley_US: {
-    id: 'foley-us',
+  Frost_Delta: {
+    id: 'frost-delta',
     faction: 'tf141',
     prestige: 5,
     rank: 64,
-    callsign: { clanTag: 'RGR', titleId: 'airborne', emblemId: 'wings' },
-    favoriteClass: 'TAR-21 (Desert) · Scavenger Pro · Stopping Power Pro',
+    callsign: { clanTag: 'DLTA', titleId: 'airborne', emblemId: 'heartbeat' },
+    favoriteClass: 'SCAR-H (Arctic) · Scavenger Pro · Stopping Power Pro',
   },
-  Ramirez_US: {
-    id: 'ramirez-us',
+  Sandman_01: {
+    id: 'sandman-01',
+    faction: 'tf141',
+    prestige: 8,
+    rank: 70,
+    callsign: { clanTag: 'DLTA', titleId: 'all-pro', emblemId: 'lightning' },
+    favoriteClass: 'M4A1 (Desert) · Bling Pro · Stopping Power Pro',
+  },
+  Grinch_TF: {
+    id: 'grinch-tf',
     faction: 'tf141',
     prestige: 3,
-    rank: 51,
-    callsign: { clanTag: 'RGR', titleId: 'terminal-velocity', emblemId: 'crosshair' },
-    favoriteClass: 'UMP45 (Urban) · Marathon Pro · Ninja Pro',
+    rank: 54,
+    callsign: { clanTag: 'TF', titleId: 'quickscoper', emblemId: 'crosshair' },
+    favoriteClass: 'Intervention (Fall) · Sleight of Hand Pro · Steady Aim Pro',
+  },
+  Truck_TF: {
+    id: 'truck-tf',
+    faction: 'tf141',
+    prestige: 2,
+    rank: 47,
+    callsign: { clanTag: 'TF', titleId: 'blunt-trauma', emblemId: 'riot-shield' },
+    favoriteClass: 'TAR-21 (Desert) · Scavenger Pro · Hardline Pro',
+  },
+  Ozone_141: {
+    id: 'ozone-141',
+    faction: 'tf141',
+    prestige: 4,
+    rank: 60,
+    callsign: { clanTag: '141', titleId: 'clutch', emblemId: 'helicopter' },
+    favoriteClass: 'UMP45 (Digital) · Marathon Pro · Lightweight Pro',
+  },
+  Archer_TF: {
+    id: 'archer-tf',
+    faction: 'tf141',
+    prestige: 7,
+    rank: 70,
+    callsign: { clanTag: 'TF', titleId: 'ghost-ops', emblemId: 'throwing-knife' },
+    favoriteClass: 'Intervention (Woodland) · Bling Pro · Cold-Blooded Pro',
+  },
+  Toad_TF: {
+    id: 'toad-tf',
+    faction: 'tf141',
+    prestige: 1,
+    rank: 42,
+    callsign: { clanTag: 'TF', titleId: 'terminal-velocity', emblemId: 'c4' },
+    favoriteClass: 'UMP45 (Urban) · Marathon Pro · Commando Pro',
   },
 };
 
@@ -411,8 +474,17 @@ const ALL_BOT_PERSONAS = MW2_BOT_PERSONA_NAMES.map((name) => ({
   ...BOT_PERSONA_PROFILES[name],
 }));
 
-const TF141_BOTS = ALL_BOT_PERSONAS.filter((p) => p.faction === 'tf141');
-const SPETSNAZ_BOTS = ALL_BOT_PERSONAS.filter((p) => p.faction === 'spetsnaz');
+// Shows the personas that the game gets, each one once. Most are Task Force 141, so a big lobby lends some to Spetsnaz.
+function assignBotPersonas(factions) {
+  const personas = ALL_BOT_PERSONAS.slice(0, factions.length);
+  const pools = {
+    tf141: personas.filter((p) => p.faction === 'tf141'),
+    spetsnaz: personas.filter((p) => p.faction === 'spetsnaz'),
+  };
+  return factions.map((faction) => (
+    pools[faction].shift() || pools[faction === 'tf141' ? 'spetsnaz' : 'tf141'].pop()
+  ));
+}
 
 const MENU_ITEMS = [
   { id: 'lobby', label: 'Lobby' },
@@ -434,13 +506,8 @@ const DEFAULT_META = {
     { id: 'dom', label: 'Domination' },
     { id: 'sd', label: 'Search & Destroy' },
   ],
-  bot_difficulties: [
-    { id: 'recruit', label: 'Recruit' },
-    { id: 'regular', label: 'Regular' },
-    { id: 'hardened', label: 'Hardened' },
-    { id: 'veteran', label: 'Veteran' },
-  ],
-  max_bots: 10,
+  bot_difficulties: BOT_DIFFICULTIES,
+  max_bots: MW2_BOT_PERSONA_NAMES.length,
   max_players: 18,
   default_map: 'mp_rust',
   client_url: DEFAULT_CLIENT_URL,
@@ -449,8 +516,8 @@ const DEFAULT_META = {
 const DEFAULT_SETTINGS = {
   map: 'mp_rust',
   gametype: 'war',
-  bots: 6,
-  bot_difficulty: 'regular',
+  bots: 11,
+  bot_difficulty: 'mixed',
 };
 
 const LOCAL_PLAYERS = [
@@ -872,10 +939,11 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
 
   const selectedDifficultyLabel = settings.bot_difficulty_label
     || rules.bot_difficulties.find((d) => d.id === settings.bot_difficulty)?.label
-    || 'Regular';
+    || 'Mixed';
+  const difficultySubtitle = BOT_DIFFICULTIES.find((d) => d.id === settings.bot_difficulty)?.subtitle;
 
   const botOptions = useMemo(() => {
-    const max = rules.max_bots ?? 10;
+    const max = rules.max_bots ?? MW2_BOT_PERSONA_NAMES.length;
     const values = new Set(BOT_PRESETS.filter((n) => n <= max));
     if (typeof settings.bots === 'number' && settings.bots >= 0 && settings.bots <= max) {
       values.add(settings.bots);
@@ -1134,12 +1202,14 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       const baseName = current.members?.find((m) => m.user_id === account)?.name || '';
       const launchName = baseName ? formatTaggedName(baseName, loadout.callsign.clanTag) : '';
       const engineLoadout = serializeMw2EngineLoadout(loadout);
-      const botCount = Math.max(0, Math.min(MW2_BOT_PERSONA_NAMES.length, Math.trunc(Number(current.settings?.bots)) || 0));
+      // Bot Warfare counts only bots, so bots that take the last slots would keep players out.
+      const openSlots = Math.max(0, (current.max_players || rules.max_players || 18) - totalPlayers);
+      const botCount = Math.max(0, Math.min(MW2_BOT_PERSONA_NAMES.length, openSlots, Math.trunc(Number(current.settings?.bots)) || 0));
       const botNames = botCount > 0 ? MW2_BOT_PERSONA_NAMES.slice(0, botCount).join(',') : '';
       const target = buildMw2LaunchUrl(rules.client_url || DEFAULT_CLIENT_URL, {
         roomCode: current.code,
         wsUrl: current.relay?.url,
-        settings: current.settings,
+        settings: { ...current.settings, bots: botCount },
         isHost: current.is_host,
         players: totalPlayers,
         localPlayers,
@@ -1217,9 +1287,8 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     : 0;
   const maxLocalPlayers = Math.max(1, Math.min(4, maxLobbyPlayers - otherRoomPlayers));
   const displayPlayers = room ? Math.max(room.total_human_players ?? room.member_count ?? 1, localPlayers) : localPlayers;
-  const lobbyOccupants = Math.min(maxLobbyPlayers, displayPlayers + settings.bots);
-  const visibleBotCount = Math.min(settings.bots, MAX_VISIBLE_BOT_ROWS);
-  const hiddenBotCount = Math.max(0, settings.bots - visibleBotCount);
+  const botCount = Math.max(0, Math.min(settings.bots, MW2_BOT_PERSONA_NAMES.length, maxLobbyPlayers - displayPlayers));
+  const lobbyOccupants = displayPlayers + botCount;
 
   const applyPreset = (preset) => {
     if (busy || !canEdit) return;
@@ -1240,12 +1309,14 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     return found ? found.id : '';
   }, [settings.map, settings.gametype, settings.bots, settings.bot_difficulty, localPlayers]);
 
+  const isTeamMode = settings.gametype !== 'dm';
+  const teamSize = isTeamMode && lobbyOccupants % 2 === 0 ? ` · ${lobbyOccupants / 2}v${lobbyOccupants / 2}` : '';
   const matchSummary = settings.bots > 0
-    ? `${selectedModeLabel} · ${settings.bots} ${selectedDifficultyLabel} ${settings.bots === 1 ? 'bot' : 'bots'} · ${displayPlayers} ${displayPlayers === 1 ? 'player' : 'players'}`
+    ? `${selectedModeLabel} · ${botCount} ${selectedDifficultyLabel} ${botCount === 1 ? 'bot' : 'bots'} · ${displayPlayers} ${displayPlayers === 1 ? 'player' : 'players'}${teamSize}`
     : `${selectedModeLabel} · No bots · ${displayPlayers > 1 ? `${displayPlayers} players` : 'Friends only'}`;
 
   const rulesButtonSummary = settings.bots > 0
-    ? `${settings.bots} ${selectedDifficultyLabel} ${settings.bots === 1 ? 'bot' : 'bots'} · ${localPlayers}P`
+    ? `${botCount} ${selectedDifficultyLabel} ${botCount === 1 ? 'bot' : 'bots'} · ${localPlayers}P`
     : `No bots · ${localPlayers}P`;
 
   const activeClass = loadout.classes[loadout.activeClassIndex] || DEFAULT_CLASSES[0];
@@ -1260,7 +1331,6 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     ? equippedStreaks.map((s) => `${s.kills} ${s.label}`).join(' · ')
     : 'No killstreaks equipped';
 
-  const isTeamMode = settings.gametype !== 'dm';
   const myClassIntel = `${activeClass.primary} (${activeCamo.label}) · ${activeClass.attachment} · ${activeClass.secondary}`;
 
   const rosterEntries = useMemo(() => {
@@ -1316,31 +1386,26 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
           canModerate: false,
         }];
 
-    let tfBotIdx = 0;
-    let spBotIdx = 0;
-    const bots = Array.from({ length: visibleBotCount }, (_, idx) => {
-      const slotIndex = humans.length + idx;
-      const isTfSlot = isTeamMode ? slotIndex % 2 === 0 : idx % 2 === 0;
-      const persona = isTfSlot
-        ? TF141_BOTS[tfBotIdx++ % TF141_BOTS.length]
-        : SPETSNAZ_BOTS[spBotIdx++ % SPETSNAZ_BOTS.length];
-      return {
-        key: `bot-${persona.id}-${idx}`,
-        kind: 'bot',
-        isMe: false,
-        isHost: false,
-        localPlayers: 1,
-        rawName: persona.name,
-        displayName: persona.name,
-        prestige: persona.prestige,
-        rank: persona.rank,
-        callsign: persona.callsign,
-        favoriteClass: persona.favoriteClass,
-        difficultyLabel: selectedDifficultyLabel,
-        stateLabel: 'Bot',
-        canModerate: false,
-      };
+    const botFactions = Array.from({ length: botCount }, (_, idx) => {
+      const slot = isTeamMode ? humans.length + idx : idx;
+      return slot % 2 === 0 ? 'tf141' : 'spetsnaz';
     });
+    const bots = assignBotPersonas(botFactions).map((persona) => ({
+      key: `bot-${persona.id}`,
+      kind: 'bot',
+      isMe: false,
+      isHost: false,
+      localPlayers: 1,
+      rawName: persona.name,
+      displayName: persona.name,
+      prestige: persona.prestige,
+      rank: persona.rank,
+      callsign: persona.callsign,
+      favoriteClass: persona.favoriteClass,
+      difficultyLabel: selectedDifficultyLabel,
+      stateLabel: 'Bot',
+      canModerate: false,
+    }));
 
     return [...humans, ...bots].map((entry, idx) => ({
       ...entry,
@@ -1355,7 +1420,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     myClassIntel,
     localPlayers,
     sessionDisplayName,
-    visibleBotCount,
+    botCount,
     isTeamMode,
     selectedDifficultyLabel,
   ]);
@@ -1678,20 +1743,11 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                             </ul>
                           </div>
 
-                          {(hiddenBotCount > 0 || settings.bots === 0) && (
+                          {settings.bots === 0 && (
                             <ul className="mw2-roster-list">
-                              {hiddenBotCount > 0 && (
-                                <li className="mw2-roster-row is-bot is-bot-summary">
-                                  <span className="mw2-roster-name">
-                                    +{hiddenBotCount} more {selectedDifficultyLabel} {hiddenBotCount === 1 ? 'bot' : 'bots'}
-                                  </span>
-                                </li>
-                              )}
-                              {settings.bots === 0 && (
-                                <li className="mw2-roster-row is-bot is-bot-summary">
-                                  <span className="mw2-roster-name">No bots — friends only</span>
-                                </li>
-                              )}
+                              <li className="mw2-roster-row is-bot is-bot-summary">
+                                <span className="mw2-roster-name">No bots — friends only</span>
+                              </li>
                             </ul>
                           )}
                         </div>
@@ -1702,13 +1758,6 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                           </div>
                           <ul className="mw2-roster-list">
                             {rosterEntries.map((entry) => renderRosterRow(entry, null))}
-                            {hiddenBotCount > 0 && (
-                              <li className="mw2-roster-row is-bot is-bot-summary">
-                                <span className="mw2-roster-name">
-                                  +{hiddenBotCount} more {selectedDifficultyLabel} {hiddenBotCount === 1 ? 'bot' : 'bots'}
-                                </span>
-                              </li>
-                            )}
                             {settings.bots === 0 && (
                               <li className="mw2-roster-row is-bot is-bot-summary">
                                 <span className="mw2-roster-name">No bots — friends only</span>
@@ -1960,7 +2009,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                     <div className="mw2-control-row">
                       <span className="mw2-control-label">AI Bots</span>
                       <SegmentedControl
-                        className="mw2-seg"
+                        className="mw2-seg mw2-seg-bots"
                         aria-label="AI Bots"
                         value={String(settings.bots)}
                         disabled={busy || !canEdit}
@@ -1973,7 +2022,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                         ))}
                       </SegmentedControl>
                       <p className="mw2-control-help">
-                        Fill the lobby with AI opponents, or pick None for friends-only.
+                        11 bots make a 6v6 and 17 fill all 18 slots. Pick fewer to leave room for friends, or None for friends-only.
                       </p>
                     </div>
 
@@ -1992,8 +2041,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                           </SegmentedControlItem>
                         ))}
                       </SegmentedControl>
-                      {settings.bots === 0 && (
+                      {settings.bots === 0 ? (
                         <p className="mw2-control-help">Turn on AI bots above to pick their skill level.</p>
+                      ) : difficultySubtitle && (
+                        <p className="mw2-control-help">{selectedDifficultyLabel}: {difficultySubtitle}</p>
                       )}
                     </div>
 

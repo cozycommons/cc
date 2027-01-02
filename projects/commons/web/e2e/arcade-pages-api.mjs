@@ -37,7 +37,7 @@ function room(game, code, settings, extra) {
 }
 const ROOMS = {
   bo1: room('bo1', 'zm-bo1234', {mode: 'zm', mode_label: 'Zombies', map: 'zombie_theater', map_label: 'Kino der Toten', gametype: 'zclassic', gametype_label: 'Classic Zombies'}, {mode: 'zm', mode_label: 'Zombies', max_players: 4}),
-  mw2: room('mw2', 'mw2-bo1234', {map: 'mp_rust', map_label: 'Rust', gametype: 'war', gametype_label: 'Team Deathmatch', max_players: 18, bots: 6, bot_difficulty: 'regular', bot_difficulty_label: 'Regular'}, {
+  mw2: room('mw2', 'mw2-bo1234', {map: 'mp_rust', map_label: 'Rust', gametype: 'war', gametype_label: 'Team Deathmatch', max_players: 18, bots: 11, bot_difficulty: 'mixed', bot_difficulty_label: 'Mixed'}, {
     max_players: 18,
     total_human_players: 1,
     subnet: '10.36.0.0/24',
@@ -69,8 +69,8 @@ const META = {
       mp_subbase: 'Sub Base', mp_underpass: 'Underpass', mp_brecourt: 'Wasteland', mp_invasion: 'Invasion',
     }),
     gametypes: options({war: 'Team Deathmatch', dm: 'Free-for-All', dom: 'Domination', sd: 'Search & Destroy'}),
-    max_bots: 10,
-    bot_difficulties: options({recruit: 'Recruit', regular: 'Regular', hardened: 'Hardened', veteran: 'Veteran'}),
+    max_bots: 17,
+    bot_difficulties: options({mixed: 'Mixed', recruit: 'Recruit', regular: 'Regular', hardened: 'Hardened', veteran: 'Veteran'}),
     client_url: '/arcade/mw2/web/',
   },
   mw3: {maps: options({mp_dome: 'Dome', mp_seatown: 'Seatown'}), modes: options({dm: 'Free-for-all', war: 'Team Deathmatch'}), bot_skills: options({easy: 'Easy', normal: 'Normal', hard: 'Hard'}), max_bots: 10, max_players: 8},

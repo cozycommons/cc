@@ -352,11 +352,12 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
         "bots_manage_fill_mode 1'",
         "bots_manage_fill_kick 1'",
         "bots_loadout_reasonable 1'",
-        "bots_skill ' + skillNum",
+        "bots_skill ' + BOT_SKILLS[difficulty]",
     ):
         assert f"queueConsoleCommand('set {dvar});" in shell.text
     assert "if (includeSplitscreen) queueConsoleCommand('set bots_manage_add ' + bots);" in shell.text
-    assert "{ recruit: 1, regular: 3, hardened: 5, veteran: 7 }" in shell.text
+    assert "{ mixed: 0, recruit: 1, regular: 3, hardened: 5, veteran: 7 }" in shell.text
+    assert "Math.min(17, Math.trunc(Number(paramOf('bots'))) || 0)" in shell.text
     assert "_rex_mw2_set_bots" in shell.text
     assert "_rex_mw2_bot_names_char" in shell.text
     assert "_rex_mw2_loadout_char" in shell.text
@@ -430,6 +431,12 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert '<button type="button" id="splash-dismiss" class="splash-dismiss">' in shell.text
     assert "innerHTML" not in shell.text
 
+    # F9 drawer names the cause of each frame drop and exports the match as JSON.
+    for element in ("fps-low", "hitch-count", "hitch-summary", "export-trace"):
+        assert f'id="{element}"' in shell.text
+    assert "_rex_webgpu_hitch_read(" in shell.text
+    assert "'__cozyGoldenTrace'" in shell.text
+
     # 2009 MW2 loading screen match header, 4-stage progress stepper, and rotating INTEL footer.
     assert 'id="splash-match-meta"' in shell.text
     assert "formatSplashMatchMeta" in shell.text
@@ -459,7 +466,8 @@ def test_mw2_rooms_lifecycle_zero_bots_state_patch_and_permissions():
     assert len(meta["maps"]) == 16
     assert [g["id"] for g in meta["gametypes"]] == list(GAMETYPES.keys())
     assert [d["id"] for d in meta["bot_difficulties"]] == list(BOT_DIFFICULTIES.keys())
-    assert meta["max_bots"] == 10
+    assert list(BOT_DIFFICULTIES) == ["mixed", "recruit", "regular", "hardened", "veteran"]
+    assert meta["max_bots"] == 17
     assert meta["client_url"] == "/arcade/mw2/web/"
     assert PLAYER_PATH.match("/arcade/mw2/relay/mw2-abc123")
     assert not PLAYER_PATH.match("/arcade/mw2/rooms")
@@ -478,11 +486,19 @@ def test_mw2_rooms_lifecycle_zero_bots_state_patch_and_permissions():
     assert room["settings"]["bot_difficulty"] == "veteran"
     assert room["total_human_players"] == 2
 
-    # Validation rejects unknown map/gametype/difficulty or >10 bots.
+    # Validation rejects unknown map/gametype/difficulty or >17 bots.
     assert env.as_user("bob").post("/arcade/mw2/rooms", json={"map": "mp_nuked"}).status_code == 400
     assert env.as_user("bob").post("/arcade/mw2/rooms", json={"gametype": "ctf"}).status_code == 400
     assert env.as_user("bob").post("/arcade/mw2/rooms", json={"bot_difficulty": "fu"}).status_code == 400
-    assert env.as_user("bob").post("/arcade/mw2/rooms", json={"bots": 11}).status_code == 422
+    assert env.as_user("bob").post("/arcade/mw2/rooms", json={"bots": 18}).status_code == 422
+
+    # A new room is a 6v6 with mixed skill, and it can grow to 17 bots but not 18.
+    default_room = env.as_user("cara").post("/arcade/mw2/rooms", json={}).json()
+    assert (default_room["settings"]["bots"], default_room["settings"]["bot_difficulty"]) == (11, "mixed")
+    assert default_room["settings"]["bot_difficulty_label"] == "Mixed"
+    default_path = f"/arcade/mw2/rooms/{default_room['code']}"
+    assert env.as_user("cara").patch(default_path, json={"bots": 18}).status_code == 422
+    assert env.as_user("cara").patch(default_path, json={"bots": 17}).json()["settings"]["bots"] == 17
 
     # Host and guest fetch room -> get mw2t. relay ticket + mw2f. fridge token & URLs.
     host_view = env.as_user("alice").get(f"/arcade/mw2/rooms/{code}").json()

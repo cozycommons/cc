@@ -778,6 +778,7 @@ export function getCallsignEmblem(emblemId) {
   return CALLSIGN_EMBLEMS.find((e) => e.id === emblemId) || CALLSIGN_EMBLEMS.find((e) => e.id === DEFAULT_CALLSIGN.emblemId) || CALLSIGN_EMBLEMS[0];
 }
 
+// The same names and order as Bot Warfare's botnames.txt.
 export const MW2_BOT_PERSONA_NAMES = [
   'Ghost_141',
   'Soap_MacTavish',
@@ -785,10 +786,17 @@ export const MW2_BOT_PERSONA_NAMES = [
   'Makarov_RU',
   'Yuri_Spetsnaz',
   'Viktor_Z',
-  'Roach_141',
+  'Roach_TF141',
+  'Gaz_SAS',
+  'Shepherd_6',
   'Nikolai_RU',
-  'Foley_US',
-  'Ramirez_US',
+  'Frost_Delta',
+  'Sandman_01',
+  'Grinch_TF',
+  'Truck_TF',
+  'Ozone_141',
+  'Archer_TF',
+  'Toad_TF',
 ];
 
 const ENGINE_PRIMARY_SLUGS = {

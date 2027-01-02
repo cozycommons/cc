@@ -48,11 +48,12 @@ CODE_PREFIX = "mw2"
 ROOM_IDLE_TTL_SECONDS = 30 * 60.0
 KICK_COOLDOWN_SECONDS = 60.0
 DEFAULT_MAX_PLAYERS = 18
-MAX_BOTS = 10
-DEFAULT_BOTS = 6
+# TU6 has 18 slots and the host always uses one.
+MAX_BOTS = DEFAULT_MAX_PLAYERS - 1
+DEFAULT_BOTS = 11
 DEFAULT_MAP = "mp_rust"
 DEFAULT_GAMETYPE = "war"
-DEFAULT_BOT_DIFFICULTY = "regular"
+DEFAULT_BOT_DIFFICULTY = "mixed"
 DEFAULT_HOSTED_CLIENT_URL = "/arcade/mw2/web/"
 
 RELAY_TICKET_PREFIX = "mw2t."
@@ -90,6 +91,7 @@ GAMETYPES: dict[str, str] = {
 }
 
 BOT_DIFFICULTIES: dict[str, str] = {
+    "mixed": "Mixed",
     "recruit": "Recruit",
     "regular": "Regular",
     "hardened": "Hardened",

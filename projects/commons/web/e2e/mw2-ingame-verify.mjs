@@ -61,7 +61,7 @@ function parseArgs(argv) {
     else if (arg === '--url') opts.url = next().replace(/\/+$/, '');
     else if (arg === '--login-url') opts.loginUrl = next();
     else if (arg === '--out') opts.out = resolve(next());
-    else if (arg === '--bots') opts.bots = Math.max(0, Math.min(10, Number(next())));
+    else if (arg === '--bots') opts.bots = Math.max(0, Math.min(17, Number(next())));
     else if (arg === '--expected-weapon') opts.expectedWeapon = next().toLowerCase();
     else if (arg === '--seed-local-state') opts.seedLocalState = resolve(next());
     else if (arg === '--fake-pointer-lock') opts.fakePointerLock = resolve(next());
@@ -83,7 +83,7 @@ Options:
   --url <origin>                Base Cozy Commons origin (default: https://cozycommons.dev)
   --login-url <url>             Single-use tester login URL (else minted via scripts/cozy-tester.py)
   --out <dir>                   Output directory for screenshots & report.json
-  --bots <N>                    Expected in-game AI bots count (default: 6)
+  --bots <N>                    Expected in-game AI bots count, 0 to 17 (default: 6)
   --expected-weapon <substr>    Expected active weapon substring after spawning (default: masada)
   --seed-local-state <path>     Optional Chrome Local State seed path
   --fake-pointer-lock <path>    Path to fake-pointer-lock.js
