@@ -12,6 +12,7 @@ import {
   PRESTIGE_LEVELS,
   PRIMARY_WEAPONS,
   SECONDARIES,
+  SECONDARY_ATTACHMENT_SPECS,
   SECONDARY_CLASSES,
   SPECIAL_GRENADE_OPTIONS,
   WEAPON_CAMOS,
@@ -24,6 +25,7 @@ import {
   getPrimaryWeaponSpec,
   getRankTitle,
   getRankXpProgress,
+  getSecondaryAttachments,
   getSecondaryWeaponSpec,
   getWeaponCamo,
   isTetrisAvatarEmblem,
@@ -440,10 +442,16 @@ export function CreateAClassPanel({
   const statRows = computeWeaponStats(current.primary, current.attachment);
   const primaryImage = PRIMARY_WEAPON_IMAGES[current.primary] || weaponAcr;
   const secondaryImage = SECONDARY_WEAPON_IMAGES[current.secondary] || weaponSpas12;
+  const secondaryAttachments = getSecondaryAttachments(current.secondary);
 
   const update = (patch) => {
     playEquip();
     onUpdateClass(activeIndex, patch);
+  };
+
+  const selectSecondary = (secondary) => {
+    const keeps = getSecondaryAttachments(secondary).includes(current.secondaryAttachment);
+    update({ secondary, secondaryAttachment: keeps ? current.secondaryAttachment : 'None' });
   };
 
   return (
@@ -572,6 +580,9 @@ export function CreateAClassPanel({
                 <div className="mw2-secondary-meta">
                   <span className="mw2-secondary-kicker">Secondary</span>
                   <strong className="mw2-secondary-name">{current.secondary}</strong>
+                  {current.secondaryAttachment !== 'None' && (
+                    <span className="mw2-secondary-attach">+ {current.secondaryAttachment}</span>
+                  )}
                   <span className="mw2-secondary-class">{secondarySpec.weaponClass}</span>
                 </div>
                 <div className="mw2-secondary-stage">
@@ -670,10 +681,25 @@ export function CreateAClassPanel({
                     type="button"
                     className="mw2-chip"
                     aria-pressed={current.secondary === sec}
-                    onClick={() => update({ secondary: sec })}
+                    onClick={() => selectSecondary(sec)}
                   >
                     <strong className="mw2-chip-name">{sec}</strong>
                     <span className="mw2-chip-sub">{SECONDARY_CLASSES[sec] || 'Sidearm'}</span>
+                  </button>
+                ))}
+              </div>
+              <span className="mw2-gunsmith-label mw2-gunsmith-sublabel">Secondary Attachment</span>
+              <div className="mw2-chip-grid" role="group" aria-label="Secondary Attachment">
+                {secondaryAttachments.map((attach) => (
+                  <button
+                    key={attach}
+                    type="button"
+                    className="mw2-chip"
+                    aria-pressed={current.secondaryAttachment === attach}
+                    onClick={() => update({ secondaryAttachment: attach })}
+                  >
+                    <strong className="mw2-chip-name">{attach}</strong>
+                    <span className="mw2-chip-sub">{SECONDARY_ATTACHMENT_SPECS[attach].summary}</span>
                   </button>
                 ))}
               </div>

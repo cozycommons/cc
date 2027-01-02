@@ -3,7 +3,8 @@
 Zero copyrighted assets are stored in Git or shared across members. Each player
 freezes their own extracted Xbox 360 MW2 TU6 tree (`mw2-fridge-index.json` or
 `bo1-fridge-index.json` + chunked members) into their own Cozy Fridge library
-(`app='arcade'`, labels `mw2-web`, `mw2-game`, `mw2-tu6`, `mw2-360`).
+(`app='arcade'`, labels `mw2-web`, `mw2-game`, `mw2-tu6`, `mw2-360`, `mw2-mods`).
+Libraries that define the same area are overlaid, newest first.
 """
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ MW2_FRIDGE_TOKEN_TTL_SECONDS = MW2_FRIDGE_TOKEN_MAX_TTL_SECONDS
 MW2_FRIDGE_TOKEN_RE = re.compile(r"^mw2f\.[A-Za-z0-9_-]{24,400}\.[A-Za-z0-9_-]{22}$")
 WRONG_PURPOSE_PREFIXES = ("bo1f.", "br.", "or.", "mw2t.", "wl.", "wp.")
 
-EXPECTED_MW2_LABELS = ("mw2-web", "mw2-game", "mw2-tu6", "mw2-360")
+EXPECTED_MW2_LABELS = ("mw2-web", "mw2-game", "mw2-tu6", "mw2-360", "mw2-mods")
 _EXACT_MW2_LABELS = frozenset({*EXPECTED_MW2_LABELS, "mw2mp"})
 _PREFIX_MW2_LABELS = tuple(f"{label}-" for label in (*EXPECTED_MW2_LABELS, "mw2mp"))
 
@@ -64,6 +65,8 @@ MAX_WARM_CHUNKS = fridge_routes.MAX_WARM
 DEFAULT_FRIDGE_CHUNK_BYTES = 16 << 20
 AREA_SOURCE_TTL_SECONDS = 30.0
 MAX_AREA_SOURCES = 64
+RETRYABLE_STATUSES = frozenset({429, 503})
+BOT_WARFARE_ROOT = "mods/bot_warfare/"
 STORE_ERRORS = (httpx.HTTPError, APIError)
 
 MW2_WEB_DIR = Path(__file__).with_name("mw2_web")
@@ -230,46 +233,56 @@ def _is_safe_rel_path(rel_path: str) -> bool:
     return all(part not in ("", ".", "..") for part in parts)
 
 
-def _resolve_area_library(
+def _resolve_area_sources(
     request: Request,
     fridge: FridgeStore,
     user_id: str,
     area: str,
     base_headers: dict[str, str],
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None, Response | None]:
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], Response | None]:
+    """Every readable ``(library, index)`` that defines ``area``, newest first.
+
+    Sources and an error come back together when a library could not be read for now, so the merged list is incomplete.
+    """
     source = state_ttl_cache(request, "mw2_area_sources", max_entries=MAX_AREA_SOURCES).of((user_id, area))
     with source.lock:
         if time.monotonic() < source.expires_at and source.value is not None:
-            library, index = source.value
-            return library, index, None
-        library, index, error = _look_up_area_library(request, fridge, user_id, area, base_headers)
-        if error is None and library is not None and index is not None:
-            source.value = (library, index)
+            return source.value, None
+        sources, error = _look_up_area_sources(request, fridge, user_id, area, base_headers)
+        if error is None:
+            source.value = sources
             source.expires_at = time.monotonic() + AREA_SOURCE_TTL_SECONDS
-        return library, index, error
+        return sources, error
 
 
-def _look_up_area_library(
+def _look_up_area_sources(
     request: Request,
     fridge: FridgeStore,
     user_id: str,
     area: str,
     base_headers: dict[str, str],
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None, Response | None]:
-    libs = _mw2_libraries(fridge, user_id)
-    if not libs:
-        return None, None, JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], Response | None]:
+    sources: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    retryable_err: Response | None = None
     last_err: Response | None = None
-    for lib in libs:
+    for lib in _mw2_libraries(fridge, user_id):
         index, _index_path, err = _load_mw2_index(request, fridge, user_id, lib, base_headers)
         if err is not None:
             last_err = err
+            if err.status_code in RETRYABLE_STATUSES:
+                retryable_err = err
             continue
-        if isinstance(((index or {}).get("areas") or {}).get(area), dict):
-            return lib, index, None
-    if last_err is not None:
-        return None, None, last_err
-    return None, None, JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+        if index is not None and isinstance((index.get("areas") or {}).get(area), dict):
+            sources.append((lib, index))
+    if retryable_err is not None:
+        return sources, retryable_err
+    if sources:
+        return sources, None
+    return [], last_err or JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+
+
+def _path_key(path: Any) -> str:
+    return str(path or "").replace("\\", "/").lstrip("/").lower()
 
 
 def _load_mw2_index(
@@ -427,6 +440,14 @@ def _warm_members_for_map(index: dict[str, Any], map_name: str | None, *, index_
         if leaf in game_files:
             add_entry(game_files[leaf])
 
+    bot_files = {f"{BOT_WARFARE_ROOT}scriptdata/botnames.txt"}
+    if map_name:
+        bot_files.add(f"{BOT_WARFARE_ROOT}scriptdata/waypoints/{map_name.lower()}_wp.csv")
+    for entry in ((index.get("areas") or {}).get("game") or {}).get("files") or []:
+        key = _path_key(entry.get("path"))
+        if key in bot_files or key.startswith((f"{BOT_WARFARE_ROOT}maps/", f"{BOT_WARFARE_ROOT}scripts/")):
+            add_entry(entry)
+
     default_chunks: dict[str, list[int] | None] = MW2_FILE_PLAN.get("default_warm_chunks") or {}
     for leaf, only in default_chunks.items():
         if leaf in game_files:
@@ -545,26 +566,25 @@ def mw2_fridge_warm(
     config = fridge_routes.cache_config(request)
     all_states: dict[str, str] = {}
     queued_total = 0
-    seen_areas: set[str] = set()
+    seen_files: set[tuple[str, str]] = set()
     last_err: Response | None = None
     for lib in libs:
         index, index_member_path, err = _load_mw2_index(request, fridge, user_id, lib, base_headers)
         if err is not None:
             last_err = err
             continue
-        filtered_areas = {
-            area: info
-            for area, info in ((index or {}).get("areas") or {}).items()
-            if area not in seen_areas
-        }
-        if not filtered_areas:
+        # Files a newer library already provides are never streamed from this one.
+        visible_areas: dict[str, dict[str, Any]] = {}
+        for area, info in ((index or {}).get("areas") or {}).items():
+            if not isinstance(info, dict):
+                continue
+            files = [e for e in info.get("files") or [] if (area, _path_key(e.get("path"))) not in seen_files]
+            seen_files.update((area, _path_key(e.get("path"))) for e in files)
+            visible_areas[area] = {**info, "files": files}
+        index_path = index_member_path or INDEX_MEMBER_PATHS[0]
+        members = _warm_members_for_map({**(index or {}), "areas": visible_areas}, req.map, index_member_path=index_path)
+        if members == [index_path]:
             continue
-        seen_areas.update(filtered_areas.keys())
-        members = _warm_members_for_map(
-            {**(index or {}), "areas": filtered_areas},
-            req.map,
-            index_member_path=index_member_path or INDEX_MEMBER_PATHS[0],
-        )
         try:
             opened = fridge_routes.open_members(
                 fridge,
@@ -608,17 +628,17 @@ def mw2_fridge_manifest(
     fridge = _fridge_store(request)
     if fridge is None:
         return JSONResponse({"error": {"code": "unavailable"}}, status_code=503, headers={**base_headers, "Retry-After": "5"})
-    _lib, index, err = _resolve_area_library(request, fridge, user_id, area, base_headers)
+    sources, err = _resolve_area_sources(request, fridge, user_id, area, base_headers)
     if err is not None:
         return err
-    area_info = ((index or {}).get("areas") or {}).get(area)
-    if not isinstance(area_info, dict):
-        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
-    files = [
-        {"path": f["path"], "size": int(f["size"]), "sha256": str(f.get("sha256") or "")}
-        for f in (area_info.get("files") or [])
-    ]
-    return JSONResponse({"files": files}, status_code=200, headers=base_headers)
+    files: dict[str, dict[str, Any]] = {}
+    for _lib, index in sources:
+        for f in index["areas"][area].get("files") or []:
+            files.setdefault(
+                _path_key(f["path"]),
+                {"path": f["path"], "size": int(f["size"]), "sha256": str(f.get("sha256") or "")},
+            )
+    return JSONResponse({"files": list(files.values())}, status_code=200, headers=base_headers)
 
 
 @fridge_router.api_route("/{area}/{rel_path:path}", methods=["GET", "HEAD"])
@@ -635,13 +655,13 @@ def mw2_fridge_stream_file(
     fridge = _fridge_store(request)
     if fridge is None:
         return JSONResponse({"error": {"code": "unavailable"}}, status_code=503, headers={**base_headers, "Retry-After": "5"})
-    lib, index, err = _resolve_area_library(request, fridge, user_id, area, base_headers)
-    if err is not None or lib is None:
+    sources, err = _resolve_area_sources(request, fridge, user_id, area, base_headers)
+    for lib, index in sources:
+        entry = _find_entry(index, area, rel_path)
+        if entry is not None:
+            break
+    else:
         return err or JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
-
-    entry = _find_entry(index or {}, area, rel_path)
-    if entry is None:
-        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
 
     size = int(entry["size"])
     wanted = fridge_cache.byte_range(request.headers.get("range"), size)

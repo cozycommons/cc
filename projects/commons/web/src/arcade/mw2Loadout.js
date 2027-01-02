@@ -124,6 +124,29 @@ export const SECONDARY_CLASSES = {
   'AA-12': 'Auto Shotgun',
 };
 
+const SHOTGUN_ATTACHMENTS = ['None', 'Grip', 'Red Dot Sight', 'Silencer', 'FMJ', 'Extended Mags', 'Holographic'];
+const MACHINE_PISTOL_ATTACHMENTS = ['None', 'Akimbo', 'Silencer', 'FMJ', 'Extended Mags', 'Red Dot Sight', 'Holographic'];
+
+export const SECONDARY_ATTACHMENTS_BY_WEAPON = {
+  'SPAS-12': SHOTGUN_ATTACHMENTS,
+  'AA-12': SHOTGUN_ATTACHMENTS,
+  G18: MACHINE_PISTOL_ATTACHMENTS,
+  'M93 Raffica': MACHINE_PISTOL_ATTACHMENTS,
+  'Desert Eagle': ['None', 'Akimbo', 'Tactical Knife', 'FMJ'],
+};
+
+export const SECONDARY_ATTACHMENT_SPECS = {
+  None: { summary: 'Stock' },
+  Grip: { summary: '+ACC · Recoil' },
+  Akimbo: { summary: 'Dual Wield' },
+  'Tactical Knife': { summary: 'Fast Melee' },
+  Silencer: { summary: 'Stealth' },
+  FMJ: { summary: '+DMG' },
+  'Extended Mags': { summary: '+Ammo' },
+  'Red Dot Sight': { summary: '+ACC' },
+  Holographic: { summary: '+ACC / +DMG' },
+};
+
 export const EQUIPMENT_OPTIONS = [
   'Semtex',
   'Frag',
@@ -214,6 +237,10 @@ export function getSecondaryWeaponSpec(weaponName) {
   return SECONDARY_SPECS[weaponName] || SECONDARY_SPECS['SPAS-12'];
 }
 
+export function getSecondaryAttachments(weaponName) {
+  return SECONDARY_ATTACHMENTS_BY_WEAPON[weaponName] || ['None'];
+}
+
 export function getAttachmentSpec(attachmentName) {
   return ATTACHMENT_SPECS[attachmentName] || { summary: '', deltas: {} };
 }
@@ -241,6 +268,7 @@ export const DEFAULT_CLASSES = [
     attachment: 'Red Dot Sight',
     camo: 'default',
     secondary: 'SPAS-12',
+    secondaryAttachment: 'Grip',
     equipment: 'Semtex',
     specialGrenade: 'Flashbang x2',
     deathstreak: 'Painkiller',
@@ -257,6 +285,7 @@ export const DEFAULT_CLASSES = [
     attachment: 'FMJ',
     camo: 'fall',
     secondary: 'Desert Eagle',
+    secondaryAttachment: 'Tactical Knife',
     equipment: 'Throwing Knife',
     specialGrenade: 'Stun Grenade x2',
     deathstreak: 'Copycat',
@@ -273,6 +302,7 @@ export const DEFAULT_CLASSES = [
     attachment: 'Silencer',
     camo: 'blue-tiger',
     secondary: 'G18',
+    secondaryAttachment: 'Akimbo',
     equipment: 'Semtex',
     specialGrenade: 'Stun Grenade x2',
     deathstreak: 'Painkiller',
@@ -289,6 +319,7 @@ export const DEFAULT_CLASSES = [
     attachment: 'Extended Mags',
     camo: 'woodland',
     secondary: 'AA-12',
+    secondaryAttachment: 'Extended Mags',
     equipment: 'Claymore',
     specialGrenade: 'Smoke Grenade x1',
     deathstreak: 'Martyrdom',
@@ -305,6 +336,7 @@ export const DEFAULT_CLASSES = [
     attachment: 'Silencer',
     camo: 'urban',
     secondary: 'M93 Raffica',
+    secondaryAttachment: 'Akimbo',
     equipment: 'Frag',
     specialGrenade: 'Flashbang x2',
     deathstreak: 'Final Stand',
@@ -609,13 +641,15 @@ export function normalizeMw2Loadout(raw) {
   const classes = DEFAULT_CLASSES.map((fallback, idx) => {
     const item = Array.isArray(raw.classes) ? raw.classes[idx] : null;
     if (!item || typeof item !== 'object') return { ...fallback };
+    const secondary = pickValid(item.secondary, SECONDARIES, fallback.secondary);
     const cleanName = typeof item.name === 'string' ? item.name.slice(0, 18) : fallback.name;
     return {
       name: cleanName,
       primary: pickValid(item.primary, PRIMARY_WEAPONS, fallback.primary),
       attachment: pickValid(item.attachment, ATTACHMENTS, fallback.attachment),
       camo: VALID_CAMO_IDS.has(item.camo) ? item.camo : fallback.camo,
-      secondary: pickValid(item.secondary, SECONDARIES, fallback.secondary),
+      secondary,
+      secondaryAttachment: pickValid(item.secondaryAttachment, getSecondaryAttachments(secondary), 'None'),
       equipment: pickValid(item.equipment, EQUIPMENT_OPTIONS, fallback.equipment),
       specialGrenade: pickValid(item.specialGrenade, SPECIAL_GRENADE_OPTIONS, fallback.specialGrenade),
       deathstreak: pickValid(item.deathstreak, DEATHSTREAK_IDS, fallback.deathstreak),
@@ -797,6 +831,18 @@ const ENGINE_SECONDARY_SLUGS = {
   'AA-12': 'aa12',
 };
 
+const ENGINE_SECONDARY_ATTACHMENT_SLUGS = {
+  None: 'none',
+  Grip: 'grip',
+  Akimbo: 'akimbo',
+  'Tactical Knife': 'tactical',
+  'Red Dot Sight': 'reflex',
+  Silencer: 'silencer',
+  FMJ: 'fmj',
+  'Extended Mags': 'xmags',
+  Holographic: 'eotech',
+};
+
 const ENGINE_LETHAL_SLUGS = {
   Semtex: 'semtex_mp',
   Frag: 'frag_grenade_mp',
@@ -874,7 +920,7 @@ export function serializeMw2EngineLoadout(loadout) {
   const attach2 = 'none';
   const camo = ENGINE_CAMO_SLUGS[cls.camo] || 'none';
   const secondary = ENGINE_SECONDARY_SLUGS[cls.secondary] || 'spas12';
-  const sattach1 = 'none';
+  const sattach1 = ENGINE_SECONDARY_ATTACHMENT_SLUGS[cls.secondaryAttachment] || 'none';
   const sattach2 = 'none';
   const scamo = 'none';
   const lethal = ENGINE_LETHAL_SLUGS[cls.equipment] || 'semtex_mp';

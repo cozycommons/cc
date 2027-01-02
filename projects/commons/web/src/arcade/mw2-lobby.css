@@ -2291,6 +2291,13 @@
   color: #ffffff;
 }
 
+.mw2-secondary-attach {
+  font: 700 12px/1.2 var(--cod-title);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--mw2-green-bright);
+}
+
 .mw2-secondary-class {
   font-size: 11.5px;
   color: var(--mw2-soft);
@@ -2511,8 +2518,13 @@
   color: var(--mw2-soft);
 }
 
+.mw2-gunsmith-sublabel {
+  margin-top: 5px;
+}
+
 .mw2-gunsmith-split {
   display: grid;
+  align-items: start;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 12px;
 }

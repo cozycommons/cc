@@ -1080,8 +1080,19 @@
       queueConsoleCommand('set ui_gametype ' + gametype);
       queueConsoleCommand('set g_gametype ' + gametype);
       if (hasBotWarfare) {
-        queueConsoleCommand('set bots_manage_fill ' + bots);
-        queueConsoleCommand('set bots_skill ' + skillNum);
+        if (role === 'host') {
+          queueConsoleCommand('set bots_main 1');
+          queueConsoleCommand('set bots_main_firstIsHost 1');
+          queueConsoleCommand('set bots_main_waitForHostTime 1');
+          queueConsoleCommand('set bots_main_awareness_quality 1');
+          queueConsoleCommand('set bots_manage_fill ' + bots);
+          // Mode 1 counts only bots, so humans never take a requested bot's place.
+          queueConsoleCommand('set bots_manage_fill_mode 1');
+          queueConsoleCommand('set bots_manage_fill_kick 1');
+          queueConsoleCommand('set bots_loadout_reasonable 1');
+          queueConsoleCommand('set bots_skill ' + skillNum);
+          if (includeSplitscreen) queueConsoleCommand('set bots_manage_add ' + bots);
+        }
       } else if (bots > 0 && Module._rex_mw2_set_bots) {
         Module._rex_mw2_set_bots(bots);
       }

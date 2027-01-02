@@ -21,7 +21,11 @@ import {
 } from './Mw2Customization.jsx';
 import {
   MW2_BOT_PERSONA_NAMES,
+  SECONDARY_ATTACHMENTS_BY_WEAPON,
+  SECONDARY_ATTACHMENT_SPECS,
+  defaultMw2Loadout,
   formatTaggedName,
+  getSecondaryAttachments,
   normalizeMw2Loadout,
   serializeMw2EngineLoadout,
 } from './mw2Loadout.js';
@@ -1120,7 +1124,7 @@ describe('Mw2Lobby', () => {
     const defaultFields = defaultCsv.split(',');
     expect(defaultFields).toHaveLength(19);
     expect(defaultCsv).toBe(
-      'Assault,masada,reflex,none,none,spas12,none,none,none,semtex_mp,flash_grenade,specialty_fastreload,specialty_bulletdamage,specialty_extendedmelee,specialty_combathigh,uav,harrier_airstrike,nuke,0',
+      'Assault,masada,reflex,none,none,spas12,grip,none,none,semtex_mp,flash_grenade,specialty_fastreload,specialty_bulletdamage,specialty_extendedmelee,specialty_combathigh,uav,harrier_airstrike,nuke,0',
     );
 
     // Custom class with comma/quote/semicolon sanitization, 15-char cap, custom camo/perks/killstreaks/prestige
@@ -1184,6 +1188,85 @@ describe('Mw2Lobby', () => {
     const hash = new URLSearchParams(launched.hash.slice(1));
     expect(hash.get('loadout')).toBe(defaultCsv);
     expect(hash.get('bot_names')).toBe(MW2_BOT_PERSONA_NAMES.slice(0, 6).join(','));
+  });
+
+  it('validates secondary attachments per weapon and serializes their exact sattach1 slugs', () => {
+    const slugs = {
+      None: 'none',
+      Grip: 'grip',
+      Akimbo: 'akimbo',
+      'Tactical Knife': 'tactical',
+      'Red Dot Sight': 'reflex',
+      Silencer: 'silencer',
+      FMJ: 'fmj',
+      'Extended Mags': 'xmags',
+      Holographic: 'eotech',
+    };
+    const sattach1 = (cls) => serializeMw2EngineLoadout({ activeClassIndex: 0, classes: [cls] }).split(',')[6];
+    for (const secondary of Object.keys(SECONDARY_ATTACHMENTS_BY_WEAPON)) {
+      for (const secondaryAttachment of getSecondaryAttachments(secondary)) {
+        expect(sattach1({ secondary, secondaryAttachment })).toBe(slugs[secondaryAttachment]);
+        expect(SECONDARY_ATTACHMENT_SPECS[secondaryAttachment].summary).toBeTruthy();
+      }
+    }
+
+    // Saves from before secondary attachments, and combinations the weapon does not support, become None.
+    expect(sattach1({ secondary: 'G18' })).toBe('none');
+    expect(sattach1({ secondary: 'Desert Eagle', secondaryAttachment: 'Grip' })).toBe('none');
+    expect(normalizeMw2Loadout({ classes: [{ secondary: 'G18' }] }).classes[0].secondaryAttachment).toBe('None');
+
+    const defaults = defaultMw2Loadout();
+    expect(normalizeMw2Loadout(defaults)).toEqual(defaults);
+    expect(Object.fromEntries(defaults.classes.map((cls) => [cls.secondary, cls.secondaryAttachment]))).toEqual({
+      'SPAS-12': 'Grip',
+      'Desert Eagle': 'Tactical Knife',
+      G18: 'Akimbo',
+      'AA-12': 'Extended Mags',
+      'M93 Raffica': 'Akimbo',
+    });
+  });
+
+  it('picks secondary attachments in Create a Class, resets unsupported ones, and launches with sattach1', async () => {
+    serve(makeRoom(true));
+    const navigateTo = open('/arcade/mw2');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Create a Class' }));
+    const classPanel = await screen.findByRole('region', { name: 'Create a Class' });
+    const pickSecondary = (name) => fireEvent.click(
+      within(within(classPanel).getByRole('group', { name: 'Secondary' })).getByRole('button', { name }),
+    );
+    const attachments = () => within(within(classPanel).getByRole('group', { name: 'Secondary Attachment' }));
+    const pressed = () => attachments().getAllByRole('button', { pressed: true }).map((b) => b.querySelector('strong').textContent);
+    const preview = within(classPanel).getByLabelText('Secondary weapon studio preview');
+
+    expect(pressed()).toEqual(['Grip']);
+    expect(preview).toHaveTextContent('+ Grip');
+    expect(attachments().queryByRole('button', { name: /Akimbo/ })).toBeNull();
+
+    // G18 has no Grip, so it resets; then G18 and Desert Eagle both allow Akimbo, so it stays.
+    pickSecondary(/G18/);
+    expect(pressed()).toEqual(['None']);
+    expect(preview).not.toHaveTextContent('+');
+    fireEvent.click(attachments().getByRole('button', { name: /Akimbo/ }));
+    expect(preview).toHaveTextContent('+ Akimbo');
+    pickSecondary(/Desert Eagle/);
+    expect(pressed()).toEqual(['Akimbo']);
+    expect(attachments().getAllByRole('button')).toHaveLength(4);
+    fireEvent.click(attachments().getByRole('button', { name: /Tactical Knife/ }));
+    expect(attachments().getByRole('button', { name: /Tactical Knife/ })).toHaveTextContent('Fast Melee');
+
+    pickSecondary(/SPAS-12/);
+    expect(pressed()).toEqual(['None']);
+    pickSecondary(/Desert Eagle/);
+    fireEvent.click(attachments().getByRole('button', { name: /Tactical Knife/ }));
+    expect(JSON.parse(localStorage.getItem('arcade.mw2.loadout.v1:u-host')).classes[0].secondaryAttachment).toBe('Tactical Knife');
+
+    const nav = await screen.findByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
+    expect(hash.get('loadout').split(',').slice(5, 8)).toEqual(['deserteagle', 'tactical', 'none']);
   });
 
   it('decodes PNG frames and detects healthy gameplay, pitch-black sky, monochrome frames, and HUD smear trails', () => {

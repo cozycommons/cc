@@ -19,9 +19,11 @@ from arcade.fridge_maps import list_fridge_maps
 from arcade.mw2_fridge import (
     EXPECTED_MW2_LABELS,
     INDEX_MEMBER_PATHS,
+    MAX_WARM_CHUNKS,
     MW2_FILE_PLAN,
     _INDEX_CACHE,
     _is_safe_rel_path,
+    _warm_members_for_map,
     issue_mw2_fridge_token,
     router as mw2_fridge_router,
     verify_mw2_fridge_token,
@@ -341,6 +343,20 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "--mw2x360_bots=" in shell.text
     assert "--mw2x360_bot_names=" in shell.text
     assert "--mw2x360_loadout=" in shell.text
+    for dvar in (
+        "bots_main 1'",
+        "bots_main_firstIsHost 1'",
+        "bots_main_waitForHostTime 1'",
+        "bots_main_awareness_quality 1'",
+        "bots_manage_fill ' + bots",
+        "bots_manage_fill_mode 1'",
+        "bots_manage_fill_kick 1'",
+        "bots_loadout_reasonable 1'",
+        "bots_skill ' + skillNum",
+    ):
+        assert f"queueConsoleCommand('set {dvar});" in shell.text
+    assert "if (includeSplitscreen) queueConsoleCommand('set bots_manage_add ' + bots);" in shell.text
+    assert "{ recruit: 1, regular: 3, hardened: 5, veteran: 7 }" in shell.text
     assert "_rex_mw2_set_bots" in shell.text
     assert "_rex_mw2_bot_names_char" in shell.text
     assert "_rex_mw2_loadout_char" in shell.text
@@ -607,6 +623,124 @@ def test_mw2_warm_prethaws_mw2_web_wasm_and_js(monkeypatch, tmp_path):
     assert "bo1-fridge-index.json" in states
     assert "bin/web/mw2mp.js" in states
     assert "bin/web/mw2mp.wasm" in states
+
+
+BOT_ROOT = "mods/bot_warfare"
+BOT_GSC = f"{BOT_ROOT}/maps/mp/bots/_bot.gsc"
+BOT_SCRIPT = f"{BOT_ROOT}/scripts/mp/bots.gsc"
+BOT_NAMES = f"{BOT_ROOT}/scriptdata/botnames.txt"
+RUST_WP = f"{BOT_ROOT}/scriptdata/waypoints/mp_rust_wp.csv"
+TERMINAL_WP = f"{BOT_ROOT}/scriptdata/waypoints/mp_terminal_wp.csv"
+
+
+def _game_library(files: dict[str, bytes]) -> dict[str, bytes]:
+    index = {
+        "version": 1,
+        "game": "mw2",
+        "areas": {"game": {"files": [
+            {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "member": f"game/{path}"}
+            for path, data in files.items()
+        ]}},
+    }
+    return {INDEX_MEMBER_PATHS[0]: json.dumps(index).encode("utf-8"), **{f"game/{p}": data for p, data in files.items()}}
+
+
+def _overlay_env(monkeypatch, tmp_path):
+    mods = {
+        BOT_GSC: b"init(){}",
+        BOT_SCRIPT: b"main(){}",
+        BOT_NAMES: b"Ghost_141",
+        RUST_WP: b"rust-waypoints",
+        TERMINAL_WP: b"terminal-waypoints",
+        "Shared.cfg": b"newer",
+    }
+    game = {"default_mp.xex": b"XEX2", "mp_rust.ff": b"IWff-rust", "shared.cfg": b"older-copy"}
+    libs = [
+        {"id": "lib-game", "app": "arcade", "label": "mw2-game", "owner_user_id": "alice", "published_at": "2026-12-30T00:00:00Z"},
+        {"id": "lib-mods", "app": "arcade", "label": "mw2-mods", "owner_user_id": "alice", "published_at": "2026-12-31T00:00:00Z"},
+    ]
+    store = _setup_fake_fridge(monkeypatch, tmp_path, libs, {"lib-game": _game_library(game), "lib-mods": _game_library(mods)})
+    return store, _make_env(store), {"X-Cozy-Fridge-Token": issue_mw2_fridge_token("alice")["token"]}
+
+
+def test_mw2_fridge_overlays_mods_library_on_game_library(monkeypatch, tmp_path):
+    store, env, hdrs = _overlay_env(monkeypatch, tmp_path)
+
+    manifest = env.client.get("/arcade/mw2/fridge/game/manifest.json", headers=hdrs)
+    assert manifest.status_code == 200
+    sizes = {f["path"]: f["size"] for f in manifest.json()["files"]}
+    assert sizes == {
+        BOT_GSC: 8, BOT_SCRIPT: 8, BOT_NAMES: 9, RUST_WP: 14, TERMINAL_WP: 18,
+        "Shared.cfg": len(b"newer"), "default_mp.xex": 4, "mp_rust.ff": 9,
+    }
+
+    for path, body, library in (
+        (BOT_GSC, b"init(){}", "lib-mods"),
+        ("default_mp.xex", b"XEX2", "lib-game"),
+        ("shared.cfg", b"newer", "lib-mods"),
+    ):
+        store.opened_calls.clear()
+        resp = env.client.get(f"/arcade/mw2/fridge/game/{path}", headers=hdrs)
+        assert resp.status_code == 200 and resp.content == body
+        assert {lib for lib, _ in store.opened_calls} == {library}
+    assert env.client.get("/arcade/mw2/fridge/game/missing.ff", headers=hdrs).status_code == 404
+
+    store.opened_calls.clear()
+    warm = env.client.post("/arcade/mw2/fridge/warm", json={"map": "mp_rust"}, headers=hdrs)
+    assert warm.status_code == 200
+    warmed = {(lib, path) for lib, paths in store.opened_calls for path in paths}
+    assert warmed == {
+        ("lib-mods", INDEX_MEMBER_PATHS[0]),
+        *(("lib-mods", f"game/{p}") for p in (BOT_GSC, BOT_SCRIPT, BOT_NAMES, RUST_WP)),
+        ("lib-game", INDEX_MEMBER_PATHS[0]),
+        ("lib-game", "game/default_mp.xex"),
+        ("lib-game", "game/mp_rust.ff"),
+    }
+
+
+def test_mw2_fridge_overlay_asks_for_a_retry_while_a_library_is_unavailable(monkeypatch, tmp_path):
+    _fridge, env, hdrs = _overlay_env(monkeypatch, tmp_path)
+    open_members = fridge_routes.open_members
+    down = {"lib-game"}
+
+    def flaky_open_members(fridge, cfg, owner_id, lib_id, paths, **kwargs):
+        if lib_id in down:
+            raise fridge_routes.StoreRefusal("unavailable")
+        return open_members(fridge, cfg, owner_id, lib_id, paths, **kwargs)
+
+    monkeypatch.setattr(fridge_routes, "open_members", flaky_open_members)
+    assert env.client.get("/arcade/mw2/fridge/game/manifest.json", headers=hdrs).status_code == 503
+    assert env.client.get("/arcade/mw2/fridge/game/default_mp.xex", headers=hdrs).status_code == 503
+    assert env.client.get(f"/arcade/mw2/fridge/game/{BOT_GSC}", headers=hdrs).status_code == 200
+
+    down.clear()
+    files = env.client.get("/arcade/mw2/fridge/game/manifest.json", headers=hdrs).json()["files"]
+    assert {"default_mp.xex", BOT_GSC} <= {f["path"] for f in files}
+
+
+def test_mw2_warm_stays_capped_and_keeps_core_game_files_ahead_of_mod_scripts():
+    paths = [f"{BOT_ROOT}/scripts/mp/extra_{n}.gsc" for n in range(MAX_WARM_CHUNKS + 50)] + ["default_mp.xex", "mp_rust.ff"]
+    index = {"areas": {"game": {"files": [{"path": p, "member": f"game/{p}"} for p in paths]}}}
+    members = _warm_members_for_map(index, "mp_rust")
+    assert len(members) == MAX_WARM_CHUNKS
+    assert members[1:3] == ["game/default_mp.xex", "game/mp_rust.ff"]
+
+
+def test_mw2_warm_skips_files_a_newer_library_replaces(monkeypatch, tmp_path):
+    libs = [
+        {"id": "lib-old", "app": "arcade", "label": "mw2-game-v1", "owner_user_id": "alice", "published_at": "2026-12-01T00:00:00Z"},
+        {"id": "lib-new", "app": "arcade", "label": "mw2-game-v2", "owner_user_id": "alice", "published_at": "2026-12-31T00:00:00Z"},
+    ]
+    store = _setup_fake_fridge(monkeypatch, tmp_path, libs, {
+        "lib-old": _game_library({"default_mp.xex": b"old"}),
+        "lib-new": _game_library({"default_mp.xex": b"new"}),
+    })
+    env = _make_env(store)
+    hdrs = {"X-Cozy-Fridge-Token": issue_mw2_fridge_token("alice")["token"]}
+    assert env.client.post("/arcade/mw2/fridge/warm", json={"map": "mp_rust"}, headers=hdrs).status_code == 200
+    opened = [(lib, path) for lib, paths in store.opened_calls for path in paths]
+    assert ("lib-new", "game/default_mp.xex") in opened
+    assert ("lib-old", "game/default_mp.xex") not in opened
 
 
 def test_legacy_fridge_maps_ignores_x360_mw2_labels_and_keeps_legacy_pc_labels():

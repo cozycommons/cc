@@ -413,6 +413,8 @@ const READ_ENGINE_STATE_EXPR = `(() => {
     party_minplayers: readDvar('party_minplayers'),
     scr_game_playerwaittime: readDvar('scr_game_playerwaittime'),
     scr_game_matchstarttime: readDvar('scr_game_matchstarttime'),
+    bots_main: readDvar('bots_main'),
+    bots_skill: readDvar('bots_skill'),
     pmType,
     health,
     activeBots,
@@ -689,7 +691,7 @@ async function run() {
       preMatchSmear,
     };
 
-    // Gate 3: Real In-Game Bot Persona Names (wait up to 10s for all bots to finish spawning alive).
+    // Gate 3: Real In-Game Bot Persona Names (wait up to 18s: Bot Warfare staggers bot spawns by 0.25s).
     let botState = await evalJs(tab, READ_ENGINE_STATE_EXPR, { awaitPromise: false });
     if (opts.bots > 0 && ((botState.activeBots || 0) < opts.bots || (botState.aliveBots || 0) < opts.bots)) {
       botState = await pollUntil(async () => {
@@ -698,7 +700,7 @@ async function run() {
           return st;
         }
         return null;
-      }, 12_000, 500, `${opts.bots} active & alive bots`).catch(async () => (
+      }, 18_000, 500, `${opts.bots} active & alive bots`).catch(async () => (
         evalJs(tab, READ_ENGINE_STATE_EXPR, { awaitPromise: false })
       ));
     }
@@ -715,6 +717,8 @@ async function run() {
 
     report.gates.botPersonaNames = {
       pass: botsPass,
+      botWarfareActive: botState.bots_main === '1',
+      botsSkill: botState.bots_skill,
       expectedBots: opts.bots,
       activeBots: botState.activeBots,
       aliveBots: botState.aliveBots,
