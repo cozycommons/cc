@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Combine
+import Network
 import WebKit
 import XCTest
 @testable import CozyCommons
@@ -1066,5 +1067,127 @@ final class CozyCommonsTests: XCTestCase {
         } else {
             XCTFail("Expected .failed outcome for malformed callback")
         }
+    }
+
+    @MainActor
+    func testWebViewRetains307SetCookieWhenRedirectIsCancelledInDecidePolicy() async throws {
+        // Minimal loopback HTTP/1.1 server proving that WKWebView retains an HttpOnly
+        // cookie set on a 307 redirect response even when decidePolicyFor cancels the
+        // redirected navigation (matching /_commons/login?client=cozy-ios -> cancel authorize
+        // -> load /_commons/complete?code=...).
+        let listener = try NWListener(using: .tcp, on: .any)
+        let serverQueue = DispatchQueue(label: "cozycommons.tests.cookie-redirect")
+        var observedCompleteCookies: [String] = []
+        let cookieLock = NSLock()
+
+        let portReady = XCTestExpectation(description: "Loopback listener ready")
+        listener.stateUpdateHandler = { state in
+            if case .ready = state {
+                portReady.fulfill()
+            }
+        }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: serverQueue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, _ in
+                guard let data, let requestText = String(data: data, encoding: .utf8) else {
+                    connection.cancel()
+                    return
+                }
+                let lines = requestText.components(separatedBy: "\r\n")
+                let firstLine = lines.first ?? ""
+                let path = firstLine.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+                let cookieHeader = lines
+                    .first { $0.lowercased().hasPrefix("cookie:") }?
+                    .dropFirst("cookie:".count)
+                    .trimmingCharacters(in: .whitespaces) ?? ""
+
+                let response: String
+                if path.hasPrefix("/_commons/login") {
+                    response = [
+                        "HTTP/1.1 307 Temporary Redirect",
+                        "Location: /portal-authorize?client=cozy-ios",
+                        "Set-Cookie: cozy-test-login=state-abc-123; Path=/; HttpOnly; SameSite=Lax",
+                        "Cache-Control: no-store",
+                        "Content-Length: 0",
+                        "Connection: close",
+                        "",
+                        "",
+                    ].joined(separator: "\r\n")
+                } else if path.hasPrefix("/_commons/complete") {
+                    cookieLock.withLock {
+                        observedCompleteCookies.append(cookieHeader)
+                    }
+                    let body = "ok"
+                    response = [
+                        "HTTP/1.1 200 OK",
+                        "Content-Type: text/plain",
+                        "Content-Length: \(body.utf8.count)",
+                        "Connection: close",
+                        "",
+                        body,
+                    ].joined(separator: "\r\n")
+                } else {
+                    response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                }
+
+                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+            }
+        }
+        listener.start(queue: serverQueue)
+        defer { listener.cancel() }
+        await fulfillment(of: [portReady], timeout: 5.0)
+        let port = try XCTUnwrap(listener.port?.rawValue)
+
+        final class RedirectCancelDelegate: NSObject, WKNavigationDelegate {
+            var onInterceptAuthorize: (() -> Void)?
+            var onCompleteFinished: (() -> Void)?
+
+            func webView(
+                _ webView: WKWebView,
+                decidePolicyFor navigationAction: WKNavigationAction,
+                decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+            ) {
+                if let url = navigationAction.request.url, url.path == "/portal-authorize" {
+                    decisionHandler(.cancel)
+                    onInterceptAuthorize?()
+                    return
+                }
+                decisionHandler(.allow)
+            }
+
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                if webView.url?.path == "/_commons/complete" {
+                    onCompleteFinished?()
+                }
+            }
+        }
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), configuration: config)
+        let delegate = RedirectCancelDelegate()
+        webView.navigationDelegate = delegate
+
+        let completeExp = XCTestExpectation(description: "Complete navigation finished")
+        delegate.onInterceptAuthorize = { [weak webView] in
+            let completeURL = URL(string: "http://127.0.0.1:\(port)/_commons/complete?code=ticket-xyz")!
+            webView?.load(URLRequest(url: completeURL))
+        }
+        delegate.onCompleteFinished = {
+            completeExp.fulfill()
+        }
+
+        let loginURL = URL(string: "http://127.0.0.1:\(port)/_commons/login?client=cozy-ios")!
+        webView.load(URLRequest(url: loginURL))
+        await fulfillment(of: [completeExp], timeout: 10.0)
+
+        let captured = cookieLock.withLock { observedCompleteCookies }
+        XCTAssertEqual(captured.count, 1)
+        XCTAssertTrue(
+            captured[0].contains("cozy-test-login=state-abc-123"),
+            "WKWebView must send the HttpOnly 307 Set-Cookie back on /_commons/complete; got: \(captured[0])"
+        )
     }
 }
