@@ -415,7 +415,7 @@ describe('Modern Warfare 2 match trace', () => {
     page.tick({ frames: 50, draws: 1200 });
     const trace = page.window.__cozyGoldenTrace();
     expect(trace.samples).toEqual([
-      { tSec: 3, fps: 50, low1Fps: 41.3, avgMs: 20, maxMs: 64, draws: 1200, passes: 8, hitches: 1, clIngame: true },
+      { tSec: 3, fps: 50, low1Fps: 41.3, avgMs: 20, maxMs: 64, draws: 1200, passes: 8, hitches: 1, clIngame: true, svRunning: true },
     ]);
     expect(trace.match).toEqual({ map: 'mp_terminal', gametype: 'war', bots: 17, botDifficulty: 'mixed', botWarfare: true });
     expect(trace.boot).toEqual({ wasmFetchMs: 200, wasmCompileMs: 300, firstFrameMs: 900, playableMs: 1500, thaws: 1 });
