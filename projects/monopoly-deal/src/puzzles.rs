@@ -498,7 +498,7 @@ pub static PUZZLES: [Puzzle; 37] = [
         hint: "A Hotel needs a full set with a House on it.",
         explanation: "Bank the Hotel. It would need a full set and a House before it does anything, and $4M now protects every property you lay later. Champions bank it in 97% of openings.",
         build: |b| {
-            b.hand(0, &[Hotel, JustSayNo, SlyDeal, DoubleTheRent, DealBreaker]).hidden(1, 5).turn(1, 1)
+            b.hand(0, &[Hotel, JustSayNo, SlyDeal, ForcedDeal, DealBreaker]).hidden(1, 5).turn(1, 1)
         },
         solves: |s, a| banks(s, a, Hotel),
     },
