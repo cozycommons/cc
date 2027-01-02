@@ -4,12 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PixelCanvas } from "../../commons/web/src/chefs/PixelStage.jsx";
 import { drawRace } from "../../commons/web/src/sprint/trackScene.js";
-import type { Rep } from "../src/app.ts";
+import type { Checkin, Rep } from "../src/app.ts";
 import { DISTANCES, type Distance, type Goal, MAX_REPS, MAX_REST, REST_STEP, clock, planFor, seconds } from "../src/sprints.ts";
-import { type Body, type Step, settleFor } from "../src/warmup.ts";
+import { type Body, type Step, flared, settleFor } from "../src/warmup.ts";
 import { Tiles } from "./Tiles.tsx";
 import { type View, Warmup } from "./Warmup.tsx";
-import { api, flush, open, waiting, withWaiting } from "./store.ts";
+import { api, change, checksWithWaiting, flush, open, waiting, withWaiting } from "./store.ts";
 import { type Phase, type Plan, useSession } from "./useSession.ts";
 import "./style.css";
 
@@ -97,6 +97,7 @@ function History({ reps }: { reps: Rep[] }) {
 function App() {
   const [plan, setPlan] = useState<Plan>({ distance: 100, goal: "faster", ...planFor("faster", 100) });
   const [history, setHistory] = useState<Rep[]>([]);
+  const [checkins, setCheckins] = useState<Checkin[]>([]);
   const [bests, setBests] = useState<Map<number, number>>(new Map());
   const [notice, setNotice] = useState("");
 
@@ -105,6 +106,7 @@ function App() {
     try {
       const saved = await api.history({});
       setHistory(withWaiting(saved.reps));
+      setCheckins(checksWithWaiting(saved.checkins));
       setBests(new Map(saved.bests.map(({ distance, ms }) => [distance, ms])));
       setNotice(sent ? "" : "Some times are only on this phone for now.");
     } catch {
@@ -124,6 +126,17 @@ function App() {
   const { phase, reps } = session;
   useEffect(() => { if (phase === "off" || phase === "done") void load(); }, [phase, load]);
   useNow(phase === "go" || phase === "rest");
+
+  const check = (session_id: string, moment: Checkin["moment"], level: number) => {
+    const next: Checkin = { session_id, moment, level, at: new Date().toISOString() };
+    setCheckins((old) => [next, ...old.filter((other) => other.session_id !== session_id || other.moment !== moment)]);
+    void change({ check: next });
+  };
+  const answer = (session_id: string, moment: Checkin["moment"]) => checkins.find((other) => other.session_id === session_id && other.moment === moment)?.level;
+  const latest = history.reduce<Rep | undefined>((newest, rep) => (!newest || rep.started_at > newest.started_at ? rep : newest), undefined);
+  // Tendons often complain the next day, so ask once a night has passed.
+  const askMorning = latest && new Date(latest.started_at).toDateString() !== new Date().toDateString()
+    && Date.now() - Date.parse(latest.started_at) < 3 * 86_400_000 && answer(latest.session_id, "morning") === undefined;
 
   const choose = (next: { distance?: Distance; goal?: Goal }) => {
     const distance = next.distance ?? plan.distance;
@@ -145,10 +158,12 @@ function App() {
         <PixelCanvas draw={move && !running ? drawMove : drawRace} frame={{ phase: running ? "go" : SCENES[phase], winner: session.beaten ? "fish" : "steak" }} bump={`${phase}:${move}`} label="A pixel fish and steak in sneakers on a running track" />
       </div>}
 
-      {warm && <Warmup distance={plan.distance} last={lastSprint(history)} view={warm} setView={setWarming} setKind={setMove} onLeave={() => setWarming(undefined)}
-        onSprint={(warmed) => { setWarming(undefined); void session.begin(plan, warmed ? settleFor(plan.distance) : 0); }} />}
+      {warm && <Warmup distance={plan.distance} last={lastSprint(history)} flared={flared(checkins, Date.now())} view={warm} setView={setWarming} setKind={setMove} onLeave={() => setWarming(undefined)}
+        onSprint={(warmed, cue) => { setWarming(undefined); void session.begin({ ...plan, cue }, warmed ? settleFor(plan.distance) : 0); }} />}
 
       {phase === "off" && !warm && <>
+        {askMorning && <Tiles label="Calves and feet since your last sprints?" onChange={(level) => check(latest.session_id, "morning", level)}
+          items={[{ key: 0, title: "Back to normal" }, { key: 1, title: "Worse", note: "stiffer or sorer" }]} />}
         <Tiles label="Distance" value={plan.distance} onChange={(distance) => choose({ distance })} items={DISTANCES.map((key) => ({ key, title: `${key}m` }))} />
         <Tiles label="Goal" value={plan.goal} onChange={(goal) => choose({ goal })} items={(Object.keys(GOALS) as Goal[]).map((key) => ({ key, ...GOALS[key] }))} />
         <div className="two">
@@ -196,6 +211,9 @@ function App() {
       {phase === "done" && <div className="after">
         {reps.length > 0 && <p className="count">{seconds(Math.min(...reps.map((rep) => rep.ms)))}</p>}
         <p className="sub">Best of today’s {session.plan?.distance}m, timed by hand. {slowdown(reps)}</p>
+        <Tiles label="Worst calf or foot pain while running" value={answer(session.sessionId, "after")} onChange={(level) => check(session.sessionId, "after", level)}
+          items={[{ key: 0, title: "None" }, { key: 1, title: "1 to 2" }, { key: 2, title: "3 to 4" }, { key: 3, title: "5+" }]} />
+        {(answer(session.sessionId, "after") ?? 0) >= 2 && <p className="note">Thanks. Take it easy for a few days, and no barefoot sprints until mornings feel normal. If it hurts to walk, get it checked.</p>}
         <Reps reps={reps} drop={session.drop} />
         <button type="button" className="key go" onClick={session.close}>Done</button>
       </div>}

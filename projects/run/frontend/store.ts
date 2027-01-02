@@ -1,10 +1,10 @@
 import { ActionError, createClient } from "@cozy/app/client";
 import type app from "../src/app.ts";
-import type { Rep } from "../src/app.ts";
+import type { Checkin, Rep } from "../src/app.ts";
 
 export const api = createClient<typeof app>();
 
-type Change = { save: Rep } | { remove: Pick<Rep, "session_id" | "n"> };
+type Change = { check: Checkin } | { save: Rep } | { remove: Pick<Rep, "session_id" | "n"> };
 const read = <T,>(key: string, empty: T): T => {
   try { return JSON.parse(localStorage.getItem(key) ?? "") as T; } catch { return empty; }
 };
@@ -37,6 +37,7 @@ async function send() {
     const [change] = queue;
     try {
       if ("save" in change) await api.saveRep(change.save as Parameters<typeof api.saveRep>[0]);
+      else if ("check" in change) await api.saveCheckin(change.check);
       else await api.deleteRep(change.remove);
     } catch (error) {
       // The server will never accept a 400, so keeping it would block everything behind it.
@@ -55,12 +56,18 @@ export function change(next: Change) {
   return flush();
 }
 
+export function checksWithWaiting(saved: Checkin[]) {
+  const checks = new Map(saved.map((check) => [`${check.session_id}:${check.moment}`, check]));
+  for (const next of queue) if ("check" in next) checks.set(`${next.check.session_id}:${next.check.moment}`, next.check);
+  return [...checks.values()];
+}
+
 // The saved history with anything still waiting on the phone applied on top.
 export function withWaiting(saved: Rep[]) {
   const reps = new Map(saved.map((rep) => [`${rep.session_id}:${rep.n}`, rep]));
   for (const next of queue) {
     if ("save" in next) reps.set(`${next.save.session_id}:${next.save.n}`, next.save);
-    else reps.delete(`${next.remove.session_id}:${next.remove.n}`);
+    else if ("remove" in next) reps.delete(`${next.remove.session_id}:${next.remove.n}`);
   }
   return [...reps.values()];
 }

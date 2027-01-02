@@ -5,12 +5,12 @@ const reps = [15310, 15040, 14820].map((ms, i) => ({ n: i + 1, ms, session_id: "
 
 const populated = defineFixture("run.populated", {
   label: "With past sprints",
-  handlers: [health, http.post("/api/actions/history", () => json({ reps, bests: [{ distance: 100, ms: 14820 }] }))],
+  handlers: [health, http.post("/api/actions/history", () => json({ reps, checkins: [], bests: [{ distance: 100, ms: 14820 }] }))],
 });
 
 const empty = defineFixture("run.empty", {
   label: "First visit",
-  handlers: [health, http.post("/api/actions/history", () => json({ reps: [], bests: [] }))],
+  handlers: [health, http.post("/api/actions/history", () => json({ reps: [], checkins: [], bests: [] }))],
 });
 
 const errorState = defineFixture("run.error", {

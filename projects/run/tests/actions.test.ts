@@ -1,6 +1,6 @@
 import { startApp } from "@cozy/app/testing";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import type { Rep } from "../src/app.ts";
+import type { Checkin, Rep } from "../src/app.ts";
 import { DISTANCES, fastestPossible, planFor } from "../src/sprints.ts";
 
 let app: Awaited<ReturnType<typeof startApp>>;
@@ -11,7 +11,7 @@ const one = { id: "10000000-0000-4000-8000-000000000001", role: "member" as cons
 const two = { id: "20000000-0000-4000-8000-000000000002", role: "member" as const };
 const rep = { session_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", n: 1, distance: 100, goal: "faster", started_at: "2027-01-02T15:00:00.000Z", ms: 15310 };
 const history = async (user: typeof one | typeof two) =>
-  (await (await app.action("history", {}, user)).json()) as { reps: Rep[]; bests: { distance: number; ms: number }[] };
+  (await (await app.action("history", {}, user)).json()) as { reps: Rep[]; checkins: Checkin[]; bests: { distance: number; ms: number }[] };
 
 test("a rep sent twice is kept once, and bests are per distance", async () => {
   await app.action("saveRep", rep, one);
@@ -24,13 +24,22 @@ test("a rep sent twice is kept once, and bests are per distance", async () => {
 });
 
 test("one runner cannot see, replace or delete another runner's reps", async () => {
-  expect(await history(two)).toEqual({ reps: [], bests: [] });
+  expect(await history(two)).toEqual({ reps: [], checkins: [], bests: [] });
   await app.action("saveRep", { ...rep, ms: 20000 }, two);
   await app.action("deleteRep", { session_id: rep.session_id, n: 2 }, two);
   expect((await history(one)).reps.map(({ ms }) => ms)).toEqual([15310, 14820, 9100]);
   await app.action("deleteRep", { session_id: rep.session_id, n: 1 }, two);
   expect((await history(two)).reps).toEqual([]);
   expect((await app.action("history", {}, null)).status).toBe(401);
+});
+
+test("a check-in can be corrected and stays private to its runner", async () => {
+  const check = { session_id: rep.session_id, moment: "after", level: 1, at: "2027-01-02T16:00:00.000Z" };
+  await app.action("saveCheckin", check, one);
+  await app.action("saveCheckin", { ...check, level: 2 }, one);
+  expect((await history(one)).checkins).toEqual([{ ...check, level: 2 }]);
+  expect((await history(two)).checkins).toEqual([]);
+  expect((await app.action("saveCheckin", { ...check, level: 9 }, one)).status).toBe(400);
 });
 
 test("impossible times and unknown distances are refused", async () => {

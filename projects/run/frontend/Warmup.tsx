@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { sound, unlockSound } from "../../commons/web/src/sprint/sound.js";
 import { type Distance, clock } from "../src/sprints.ts";
-import { type Body, type Minutes, type Step, planWarmup, total } from "../src/warmup.ts";
+import { type Body, FOCUSES, type Focus, type Minutes, type Step, planWarmup, total } from "../src/warmup.ts";
 import { useAwake } from "./useSession.ts";
 import { Tiles } from "./Tiles.tsx";
 
@@ -12,26 +12,29 @@ const habits = (): Partial<Habits> => { try { return JSON.parse(localStorage.get
 
 export type View = "ask" | "plan" | "moves" | "check" | "over";
 
-export function Warmup({ distance, last, view, setView, onSprint, onLeave, setKind }: {
-  distance: Distance; last?: Body["last"]; view: View; setView: (view: View) => void;
-  onSprint: (warm: boolean) => void; onLeave: () => void; setKind: (kind?: Step["kind"]) => void;
+export function Warmup({ distance, last, flared, view, setView, onSprint, onLeave, setKind }: {
+  distance: Distance; last?: Body["last"]; flared: boolean; view: View; setView: (view: View) => void;
+  onSprint: (warm: boolean, cue: string) => void; onLeave: () => void; setKind: (kind?: Step["kind"]) => void;
 }) {
-  const [body, setBody] = useState<Partial<Body>>(() => ({ cold: false, over40: false, last, ...habits() }));
+  const [body, setBody] = useState<Partial<Body>>(() => ({ bone: false, cold: false, over40: false, last, ...habits() }));
+  const [focus, setFocus] = useState<Focus>("switch");
   const [minutes, setMinutes] = useState<Minutes>(12);
   const [override, setOverride] = useState(false);
   const [at, setAt] = useState(0);
   const [hurt, setHurt] = useState(false);
   useAwake(view === "moves");
+  useEffect(() => { window.scrollTo(0, 0); }, [view]);
+  const go = (warm: boolean) => onSprint(warm, FOCUSES[focus].cue);
   const change = (next: Partial<Body>) => setBody((old) => ({ ...old, ...next }));
   const ready = body.calf && body.morning && body.feet && body.last && (body.feet === "cushioned" || body.used !== undefined);
-  const plan = ready ? planWarmup({ used: true, ...body } as Body, distance, minutes, override) : undefined;
+  const plan = ready ? planWarmup({ used: true, ...body, flared } as Body, distance, minutes, override) : undefined;
   const step = view === "moves" ? plan?.steps[at] : undefined;
   useEffect(() => { setKind(step?.kind); return () => setKind(undefined); }, [step?.kind, setKind]);
 
   const finish = () => {
     if (hurt || plan?.mode !== "sprint") setView("over");
     else if (plan.recheck) setView("check");
-    else onSprint(true);
+    else go(true);
   };
   const next = () => { if (at + 1 < (plan?.steps.length ?? 0)) setAt(at + 1); else finish(); };
 
@@ -47,6 +50,7 @@ export function Warmup({ distance, last, view, setView, onSprint, onLeave, setKi
     {body.feet && body.feet !== "cushioned" && <Tiles label="How long have you run like that?" value={body.used === undefined ? undefined : body.used ? "yes" : "no"} onChange={(used) => change({ used: used === "yes" })}
       items={[{ key: "no", title: "Under 3 months" }, { key: "yes", title: "3 months or more" }]} />}
     <Tiles label="Time to warm up" value={minutes} onChange={setMinutes} items={([8, 12, 15] as const).map((key) => ({ key, title: `${key} min` }))} />
+    <label className="tick"><input type="checkbox" checked={body.bone} onChange={(event) => change({ bone: event.target.checked })} />One sore spot on a foot, shin or hip bone</label>
     <div className="two">
       <label className="tick"><input type="checkbox" checked={body.cold} onChange={(event) => change({ cold: event.target.checked })} />Cold out</label>
       <label className="tick"><input type="checkbox" checked={body.over40} onChange={(event) => change({ over40: event.target.checked })} />I’m 40 or over</label>
@@ -59,7 +63,7 @@ export function Warmup({ distance, last, view, setView, onSprint, onLeave, setKi
   </>;
 
   if (view === "plan" && plan.mode === "stop") return <>
-    <p className="note">{plan.reason} Rest it, and try again when walking is comfortable.</p>
+    <p className="note">{plan.reason} {!body.bone && "Rest it, and try again when walking is comfortable."}</p>
     <p className="note">Get medical help today if you felt a pop, can’t push off or rise onto your toes, or your calf is swollen, hot or red.</p>
     <button type="button" className="key go" onClick={onLeave}>OK</button>
   </>;
@@ -67,16 +71,20 @@ export function Warmup({ distance, last, view, setView, onSprint, onLeave, setKi
   if (view === "plan") return <>
     {plan.reason && <p className="note">{plan.mode === "sprint" ? "Sprinting anyway. " : ""}{plan.reason}</p>}
     <p className="sub">{Math.round(total(plan.steps) / 60)} minutes, one move at a time. {plan.mode === "strides" ? "Relaxed build-ups, no timed sprints." : `Then your ${distance}m sprints.`}</p>
+    {plan.mode === "sprint" && <>
+      <Tiles label="One thing to feel today" value={focus} onChange={setFocus} items={(Object.keys(FOCUSES) as Focus[]).map((key) => ({ key, title: FOCUSES[key].title }))} />
+      <p className="sub">“{FOCUSES[focus].cue}”</p>
+    </>}
     <ol className="list">{plan.steps.map(({ name, seconds }) => <li key={name}><span>{name}</span><span>{clock(seconds)}</span></li>)}</ol>
     <button type="button" className="key go" onClick={() => { void unlockSound(); setView("moves"); }}>Start warm-up</button>
     {plan.mode === "strides" && plan.canOverride && <button type="button" className="link" onClick={() => setOverride(true)}>Plan timed sprints anyway</button>}
-    {plan.mode === "sprint" && <button type="button" className="link" onClick={() => (plan.recheck ? setView("check") : onSprint(false))}>I’m already warm</button>}
+    {plan.mode === "sprint" && <button type="button" className="link" onClick={() => (plan.recheck ? setView("check") : go(false))}>I’m already warm</button>}
     <button type="button" className="link" onClick={() => setView("ask")}>Change my answers</button>
   </>;
 
   if (view === "check") return <>
     <p className="note">You started out stiff. Do five slow calf raises on each leg. How do they feel now?</p>
-    <button type="button" className="key go" onClick={() => onSprint(true)}>Even and easy</button>
+    <button type="button" className="key go" onClick={() => go(true)}>Even and easy</button>
     <button type="button" className="key" onClick={() => setView("over")}>Still stiff or sore</button>
   </>;
 

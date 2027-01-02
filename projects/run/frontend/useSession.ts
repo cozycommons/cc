@@ -5,7 +5,7 @@ import type { Rep } from "../src/app.ts";
 import { type Distance, type Goal, MAX_REST, clock, fastestPossible, seconds } from "../src/sprints.ts";
 import { change } from "./store.ts";
 
-export interface Plan { distance: Distance; goal: Goal; reps: number; rest: number }
+export interface Plan { distance: Distance; goal: Goal; reps: number; rest: number; cue?: string }
 export type Phase = "off" | "ready" | "marks" | "set" | "go" | "rest" | "paused" | "done";
 const WALK = 15; // seconds to reach the line before the first start
 const LINE_CALL = 10; // seconds of rest left when the runner is called back to the line
@@ -99,7 +99,7 @@ export function useSession(bestFor: (distance: number) => number | undefined) {
     let called = false;
     const timer = setInterval(() => {
       const left = (restUntil - Date.now()) / 1000;
-      if (left <= LINE_CALL && left > 0 && !called) { called = true; sound.say("Ten seconds. To the line."); }
+      if (left <= LINE_CALL && left > 0 && !called) { called = true; sound.say(`Ten seconds. To the line. ${plan?.cue ?? ""}`); }
       if (left > 0) return;
       clearInterval(timer);
       if (document.hidden) setPhase("paused"); else start(0);
@@ -119,7 +119,7 @@ export function useSession(bestFor: (distance: number) => number | undefined) {
   useEffect(() => () => { attempt.current++; cancel.current?.(); }, []);
 
   return {
-    plan, phase, reps, gunAt, restUntil, beaten, problem, running, begin, stop, drop, finish,
+    plan, phase, reps, sessionId: id.current.session, gunAt, restUntil, beaten, problem, running, begin, stop, drop, finish,
     close: () => setPhase("off"),
     resume: async () => { if (await unlockSound()) start(LINE_CALL); },
     goNow: () => start(LINE_CALL),
