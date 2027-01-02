@@ -57,3 +57,51 @@ test("getting faster always means fewer sprints and longer rests, and a bump nev
   expect(fastestPossible(100)).toBeLessThan(9580);
   expect(fastestPossible(200)).toBeLessThan(19190);
 });
+
+
+test("morning check-ins, activities, templates, and opt-in observe mode preserve privacy", async () => {
+  await app.action("saveMorning", {
+    date: "2027-01-02",
+    achilles: 0, heel: 0, foot: 0, shin: 0, knee: 0, fingers: 0, elbows: 0, shoulders: 0,
+    sleep_hours: 7.5, bone_focal: false, rest_night_pain: false, limp_or_pop: false, finger_pulley_sharp: false,
+  }, one);
+
+  await app.action("saveActivity", {
+    id: "act-1", date: "2027-01-02", at: "2027-01-02T14:00:00.000Z",
+    kind: "climb", title: "Bouldering", minutes: 70, distance_m: 0, footwear: "climbing",
+    down_climbed: true, heavy_calves: false, max_pain: 2, pain_site: "elbows",
+    gait_changed: false, rpe: 7, notes: "Private elbow note",
+  }, one);
+
+  await app.action("saveTemplate", {
+    id: "tpl-1", name: "My Minimal Day", minutes: 35, summary: "Fast health work",
+    exercises: [{ id: "e1", name: "Squat", sets: "4", reps: "5", cue: "Tripod foot", tag: "strength", video_url: "https://youtu.be/dQw4w9WgXcQ" }],
+  }, one);
+
+  // Reject unsafe non-https video links
+  expect((await app.action("saveTemplate", {
+    id: "tpl-bad", name: "Bad", minutes: 20, summary: "",
+    exercises: [{ id: "e1", name: "Squat", sets: "4", reps: "5", cue: "", tag: "strength", video_url: "javascript:alert(1)" }],
+  }, one)).status).toBe(400);
+
+  // Private by default: invisible on observeFeed
+  const feedPrivate = (await (await app.action("observeFeed", { now: "2027-01-02T16:00:00.000Z" }, two)).json()) as { athletes: unknown[] };
+  expect(feedPrivate.athletes).toEqual([]);
+
+  // Opt in to commons sharing without symptoms: visible to user two, private pain/notes stripped
+  await app.action("setSharing", { display_name: "Matt", visibility: "commons", share_symptoms: false }, one);
+  const feedShared = (await (await app.action("observeFeed", { now: "2027-01-02T16:00:00.000Z" }, two)).json()) as {
+    athletes: Array<{ owner_id: string; display_name: string; mode: string; recent_activities: Array<Record<string, unknown>>; templates: Array<{ id: string }> }>;
+  };
+  expect(feedShared.athletes).toHaveLength(1);
+  expect(feedShared.athletes[0]!.display_name).toBe("Matt");
+  expect(feedShared.athletes[0]!.mode).toBe("build");
+  expect(feedShared.athletes[0]!.recent_activities[0]!.max_pain).toBeUndefined();
+  expect(feedShared.athletes[0]!.recent_activities[0]!.notes).toBeUndefined();
+
+  // User two can clone the shared template into their own isolated account without affecting user one
+  const copyRes = await app.action("copySharedTemplate", { owner_id: one.id, template_id: "tpl-1" }, two);
+  expect(copyRes.status).toBe(200);
+  const dashTwo = (await (await app.action("dashboard", { now: "2027-01-02T16:00:00.000Z" }, two)).json()) as { templates: Array<{ name: string }> };
+  expect(dashTwo.templates[0]!.name).toContain("from Matt");
+});

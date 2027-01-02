@@ -60,3 +60,63 @@ main[data-phase="go"] { user-select: none; -webkit-user-select: none; touch-acti
 /* A second tap at the finish must not press whatever appears under the finger. */
 .after { display: grid; gap: 12px; animation: settle 1.2s steps(1, end); }
 @keyframes settle { from { pointer-events: none; } }
+
+
+/* Calm lab-notebook panels for Today, Workout and Observe */
+.nav-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 3px 0; }
+.nav-tab { margin: 3px; min-height: 44px; padding: 6px 4px 8px; border: 0; background: #fff; font-size: 22px; box-shadow: var(--box), inset 0 -4px 0 #d5c6a8; }
+.nav-tab.is-active { background: var(--gold); box-shadow: var(--box), inset 0 -4px 0 var(--gold-edge); }
+
+.panel { display: grid; gap: 12px; }
+.card { display: grid; gap: 10px; padding: 12px; margin: 3px; background: #fff; box-shadow: var(--box); }
+.left { text-align: left; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+.mode-card { display: grid; gap: 8px; padding: 12px; margin: 3px; background: #fff; box-shadow: var(--box); text-align: left; }
+.mode-build { border-left: 8px solid var(--grass); }
+.mode-hold { border-left: 8px solid var(--gold-edge); }
+.mode-deload, .mode-rehab { border-left: 8px solid #d46a1e; }
+.mode-stop { border-left: 8px solid var(--hot); }
+.mode-top { display: flex; align-items: center; justify-content: space-between; }
+.badge { padding: 3px 10px; background: var(--ink); color: #fff; font-size: 24px; letter-spacing: .04em; }
+.badge.small { font-size: 18px; padding: 2px 8px; }
+.basis { color: var(--soft); font-size: 18px; }
+.mode-reason { font-size: 22px; line-height: 1.2; }
+.flag-line { padding: 6px 8px; background: #fff3d6; border-left: 4px solid var(--hot); color: var(--hot); font-size: 19px; line-height: 1.2; }
+.allow-strip { display: flex; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 2px solid var(--rule); font-size: 18px; color: var(--soft); }
+
+.score-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.score-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px; background: var(--paper); border: 2px solid var(--rule); }
+.score-name { display: grid; font-size: 20px; line-height: 1; }
+.score-name small { color: var(--soft); font-size: 15px; }
+.score-ctl { display: flex; align-items: center; gap: 4px; }
+.score-ctl output { min-width: 22px; text-align: center; font-size: 24px; }
+.mini-key { min-width: 30px; min-height: 30px; padding: 2px 8px; border: 0; background: #fff; box-shadow: 0 0 0 2px var(--ink); font-size: 20px; line-height: 1; }
+
+.flags { display: grid; gap: 4px; }
+.flags .tick { justify-content: flex-start; min-height: 36px; font-size: 20px; }
+
+.field { display: grid; gap: 4px; font-size: 19px; color: var(--soft); }
+.field input, .field select, .field textarea { width: 100%; padding: 6px 8px; border: 2px solid var(--ink); background: #fff; font: inherit; font-size: 20px; color: var(--ink); }
+
+.ledger-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ledger { display: grid; gap: 2px; padding: 8px; background: var(--paper); border: 2px solid var(--rule); }
+.ledger strong { font-weight: 400; font-size: 18px; color: var(--soft); }
+.ledger span { font-size: 26px; line-height: 1; }
+.ledger small { font-size: 16px; color: var(--soft); }
+
+.template-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { padding: 6px 10px; border: 2px solid var(--ink); background: var(--paper); font-size: 19px; text-align: left; }
+.pill.is-active { background: var(--gold); }
+
+.ex-list { display: grid; gap: 10px; list-style: none; }
+.ex-list li { display: grid; gap: 4px; padding-bottom: 10px; border-bottom: 2px solid var(--rule); }
+.ex-list li.ex-done { opacity: .55; }
+.ex-head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.ex-head input { width: 22px; height: 22px; accent-color: var(--grass-edge); }
+.ex-head strong { font-weight: 400; font-size: 23px; }
+.ex-rx { margin-left: auto; color: var(--soft); font-size: 20px; white-space: nowrap; }
+.ex-cue { font-size: 19px; color: var(--soft); line-height: 1.2; padding-left: 30px; }
+
+.observer-box { display: grid; gap: 6px; padding: 10px; background: var(--paper); border: 2px solid var(--rule); }
+.shared-templates { display: grid; gap: 6px; padding-top: 6px; border-top: 2px solid var(--rule); font-size: 19px; }

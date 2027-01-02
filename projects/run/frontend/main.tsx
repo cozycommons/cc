@@ -4,14 +4,20 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PixelCanvas } from "../../commons/web/src/chefs/PixelStage.jsx";
 import { drawRace } from "../../commons/web/src/sprint/trackScene.js";
-import type { Checkin, Rep } from "../src/app.ts";
+import type { Checkin, Rep, SharingSettings } from "../src/app.ts";
 import { DISTANCES, type Distance, type Goal, MAX_REPS, MAX_REST, REST_STEP, clock, planFor, seconds } from "../src/sprints.ts";
 import { type Body, type Step, flared, settleFor } from "../src/warmup.ts";
+import type { WorkoutTemplate } from "../src/workouts.ts";
+import { Observe } from "./Observe.tsx";
 import { Tiles } from "./Tiles.tsx";
+import { type DashboardData, Today } from "./Today.tsx";
 import { type View, Warmup } from "./Warmup.tsx";
+import { Workout } from "./Workout.tsx";
 import { api, change, checksWithWaiting, flush, open, waiting, withWaiting } from "./store.ts";
 import { type Phase, type Plan, useSession } from "./useSession.ts";
 import "./style.css";
+
+type Tab = "today" | "workout" | "sprints" | "observe";
 
 const GOALS: Record<Goal, { title: string; note: string }> = {
   faster: { title: "Get faster", note: "few, long rests" },
@@ -94,24 +100,33 @@ function History({ reps }: { reps: Rep[] }) {
   );
 }
 
+interface FullDashboard extends DashboardData {
+  templates: WorkoutTemplate[];
+  starterTemplates: readonly WorkoutTemplate[];
+  sharing: SharingSettings;
+}
+
 function App() {
+  const [tab, setTab] = useState<Tab>("today");
   const [plan, setPlan] = useState<Plan>({ distance: 100, goal: "faster", ...planFor("faster", 100) });
   const [history, setHistory] = useState<Rep[]>([]);
   const [checkins, setCheckins] = useState<Checkin[]>([]);
   const [bests, setBests] = useState<Map<number, number>>(new Map());
+  const [dash, setDash] = useState<FullDashboard | null>(null);
   const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     const sent = await flush();
     try {
-      const saved = await api.history({});
+      const [saved, nextDash] = await Promise.all([api.history({}), api.dashboard({})]);
       setHistory(withWaiting(saved.reps));
       setCheckins(checksWithWaiting(saved.checkins));
       setBests(new Map(saved.bests.map(({ distance, ms }) => [distance, ms])));
+      setDash(nextDash);
       setNotice(sent ? "" : "Some times are only on this phone for now.");
     } catch {
       setHistory((old) => withWaiting(old));
-      setNotice(waiting() ? "No connection. New times are safe on this phone." : "Couldn’t load your past sprints.");
+      setNotice(waiting() ? "No connection. New times are safe on this phone." : "Couldn’t load your past sessions.");
     }
   }, []);
   useEffect(() => {
@@ -146,6 +161,7 @@ function App() {
   const left = Math.max(0, Math.ceil((session.restUntil - Date.now()) / 1000));
   const best = bests.get(plan.distance);
   const warm = phase === "off" ? warming : undefined;
+  const activeSprint = phase !== "off" || Boolean(warm);
   const call = warm === "moves" ? { raise: "Warm up!", move: "Slow and easy", drill: "Tall and light", build: "Build up!" }[move ?? "raise"]
     : warm ? VIEWS[warm] : phase === "rest" && session.beaten ? "New best!" : CALLS[phase];
   const running = move === "raise" || move === "build";
@@ -153,70 +169,104 @@ function App() {
   return (
     <main data-phase={phase} onPointerDown={phase === "go" ? session.stop : undefined}>
       <h1>Cozy Run</h1>
-      <p className="say" role="status">{call}</p>
-      {warm !== "ask" && warm !== "plan" && <div className="stage">
-        <PixelCanvas draw={move && !running ? drawMove : drawRace} frame={{ phase: running ? "go" : SCENES[phase], winner: session.beaten ? "fish" : "steak" }} bump={`${phase}:${move}`} label="A pixel fish and steak in sneakers on a running track" />
-      </div>}
+      {!activeSprint && (
+        <nav className="nav-tabs" aria-label="Views">
+          {([
+            ["today", "Today"],
+            ["workout", "Workout"],
+            ["sprints", "Sprints"],
+            ["observe", "Observe"],
+          ] as const).map(([key, label]) => (
+            <button key={key} type="button" className={`nav-tab ${tab === key ? "is-active" : ""}`} onClick={() => setTab(key)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
 
-      {warm && <Warmup distance={plan.distance} last={lastSprint(history)} flared={flared(checkins, Date.now())} view={warm} setView={setWarming} setKind={setMove} onLeave={() => setWarming(undefined)}
-        onSprint={(warmed, cue) => { setWarming(undefined); void session.begin({ ...plan, cue }, warmed ? settleFor(plan.distance) : 0); }} />}
+      {!activeSprint && tab === "today" && dash && <Today data={dash} onRefresh={load} />}
 
-      {phase === "off" && !warm && <>
-        {askMorning && <Tiles label="Calves and feet since your last sprints?" onChange={(level) => check(latest.session_id, "morning", level)}
-          items={[{ key: 0, title: "Back to normal" }, { key: 1, title: "Worse", note: "stiffer or sorer" }]} />}
-        <Tiles label="Distance" value={plan.distance} onChange={(distance) => choose({ distance })} items={DISTANCES.map((key) => ({ key, title: `${key}m` }))} />
-        <Tiles label="Goal" value={plan.goal} onChange={(goal) => choose({ goal })} items={(Object.keys(GOALS) as Goal[]).map((key) => ({ key, ...GOALS[key] }))} />
-        <div className="two">
-          <Stepper label="Sprints" text={String(plan.reps)}
-            less={plan.reps > 1 ? () => setPlan({ ...plan, reps: plan.reps - 1 }) : undefined}
-            more={plan.reps < MAX_REPS ? () => setPlan({ ...plan, reps: plan.reps + 1 }) : undefined} />
-          <Stepper label="Rest" text={clock(plan.rest)}
-            less={plan.rest > REST_STEP ? () => setPlan({ ...plan, rest: plan.rest - REST_STEP }) : undefined}
-            more={plan.rest < MAX_REST ? () => setPlan({ ...plan, rest: plan.rest + REST_STEP }) : undefined} />
-        </div>
-        <p className="problem" role="alert">{session.problem}</p>
-        <button type="button" className="key go" onClick={() => setWarming("ask")}>Start</button>
-        {best !== undefined && <p className="sub">Your {plan.distance}m best: {seconds(best)}</p>}
-        <History reps={history} />
+      {!activeSprint && tab === "workout" && dash && (
+        <Workout
+          today={dash.today}
+          readiness={dash.readiness}
+          templates={dash.templates}
+          starterTemplates={dash.starterTemplates}
+          onRefresh={load}
+        />
+      )}
+
+      {!activeSprint && tab === "observe" && dash && <Observe sharing={dash.sharing} onRefresh={load} />}
+
+      {(activeSprint || tab === "sprints") && <>
+        <p className="say" role="status">{call}</p>
+        {warm !== "ask" && warm !== "plan" && <div className="stage">
+          <PixelCanvas draw={move && !running ? drawMove : drawRace} frame={{ phase: running ? "go" : SCENES[phase], winner: session.beaten ? "fish" : "steak" }} bump={`${phase}:${move}`} label="A pixel fish and steak in sneakers on a running track" />
+        </div>}
+
+        {warm && <Warmup distance={plan.distance} last={lastSprint(history)} flared={flared(checkins, Date.now())} view={warm} setView={setWarming} setKind={setMove} onLeave={() => setWarming(undefined)}
+          onSprint={(warmed, cue) => { setWarming(undefined); void session.begin({ ...plan, cue }, warmed ? settleFor(plan.distance) : 0); }} />}
+
+        {phase === "off" && !warm && <>
+          {dash && !dash.readiness.allow.sprints && (
+            <p className="note">Today's check-in is {dash.readiness.mode.toUpperCase()}: {dash.readiness.reason}</p>
+          )}
+          {askMorning && <Tiles label="Calves and feet since your last sprints?" onChange={(level) => check(latest.session_id, "morning", level)}
+            items={[{ key: 0, title: "Back to normal" }, { key: 1, title: "Worse", note: "stiffer or sorer" }]} />}
+          <Tiles label="Distance" value={plan.distance} onChange={(distance) => choose({ distance })} items={DISTANCES.map((key) => ({ key, title: `${key}m` }))} />
+          <Tiles label="Goal" value={plan.goal} onChange={(goal) => choose({ goal })} items={(Object.keys(GOALS) as Goal[]).map((key) => ({ key, ...GOALS[key] }))} />
+          <div className="two">
+            <Stepper label="Sprints" text={String(plan.reps)}
+              less={plan.reps > 1 ? () => setPlan({ ...plan, reps: plan.reps - 1 }) : undefined}
+              more={plan.reps < MAX_REPS ? () => setPlan({ ...plan, reps: plan.reps + 1 }) : undefined} />
+            <Stepper label="Rest" text={clock(plan.rest)}
+              less={plan.rest > REST_STEP ? () => setPlan({ ...plan, rest: plan.rest - REST_STEP }) : undefined}
+              more={plan.rest < MAX_REST ? () => setPlan({ ...plan, rest: plan.rest + REST_STEP }) : undefined} />
+          </div>
+          <p className="problem" role="alert">{session.problem}</p>
+          <button type="button" className="key go" onClick={() => setWarming("ask")}>Start</button>
+          {best !== undefined && <p className="sub">Your {plan.distance}m best: {seconds(best)}</p>}
+          <History reps={history} />
+        </>}
+
+        {["ready", "marks", "set"].includes(phase) && <>
+          <p className="sub">Sprint {reps.length + 1} of {session.plan?.reps}. Keep the phone in your hand.</p>
+          <p className="sub">At the finish, tap anywhere.</p>
+          <button type="button" className="key" onClick={session.finish}>Cancel</button>
+        </>}
+
+        {phase === "go" && <>
+          <p className="count" role="timer">{seconds(Math.max(0, performance.now() - session.gunAt))}</p>
+          <button type="button" className="key gold tap" onClick={session.stop}>Tap anywhere to stop</button>
+        </>}
+
+        {phase === "rest" && <div className="after">
+          <p className="count" role="timer">{clock(left)}</p>
+          <p className="sub">{reps.length ? "Walk back." : "Keep moving gently."} Sprint {reps.length + 1} of {session.plan?.reps} starts by itself.</p>
+          <Reps reps={reps} drop={session.drop} />
+          <div className="two">
+            <button type="button" className="key" onClick={session.more}>1 more minute</button>
+            <button type="button" className="key gold" onClick={session.goNow}>I’m ready</button>
+          </div>
+          <button type="button" className="link" onClick={session.finish}>End session</button>
+        </div>}
+
+        {phase === "paused" && <>
+          <p className="sub">The start stopped because this page was hidden.</p>
+          <button type="button" className="key go" onClick={() => void session.resume()}>Go to the line</button>
+          <button type="button" className="link" onClick={session.finish}>End session</button>
+        </>}
+
+        {phase === "done" && <div className="after">
+          {reps.length > 0 && <p className="count">{seconds(Math.min(...reps.map((rep) => rep.ms)))}</p>}
+          <p className="sub">Best of today’s {session.plan?.distance}m, timed by hand. {slowdown(reps)}</p>
+          <Tiles label="Worst calf or foot pain while running" value={answer(session.sessionId, "after")} onChange={(level) => check(session.sessionId, "after", level)}
+            items={[{ key: 0, title: "None" }, { key: 1, title: "1 to 2" }, { key: 2, title: "3 to 4" }, { key: 3, title: "5+" }]} />
+          {(answer(session.sessionId, "after") ?? 0) >= 2 && <p className="note">Thanks. Take it easy for a few days, and no barefoot sprints until mornings feel normal. If it hurts to walk, get it checked.</p>}
+          <Reps reps={reps} drop={session.drop} />
+          <button type="button" className="key go" onClick={session.close}>Done</button>
+        </div>}
       </>}
-
-      {["ready", "marks", "set"].includes(phase) && <>
-        <p className="sub">Sprint {reps.length + 1} of {session.plan?.reps}. Keep the phone in your hand.</p>
-        <p className="sub">At the finish, tap anywhere.</p>
-        <button type="button" className="key" onClick={session.finish}>Cancel</button>
-      </>}
-
-      {phase === "go" && <>
-        <p className="count" role="timer">{seconds(Math.max(0, performance.now() - session.gunAt))}</p>
-        <button type="button" className="key gold tap" onClick={session.stop}>Tap anywhere to stop</button>
-      </>}
-
-      {phase === "rest" && <div className="after">
-        <p className="count" role="timer">{clock(left)}</p>
-        <p className="sub">{reps.length ? "Walk back." : "Keep moving gently."} Sprint {reps.length + 1} of {session.plan?.reps} starts by itself.</p>
-        <Reps reps={reps} drop={session.drop} />
-        <div className="two">
-          <button type="button" className="key" onClick={session.more}>1 more minute</button>
-          <button type="button" className="key gold" onClick={session.goNow}>I’m ready</button>
-        </div>
-        <button type="button" className="link" onClick={session.finish}>End session</button>
-      </div>}
-
-      {phase === "paused" && <>
-        <p className="sub">The start stopped because this page was hidden.</p>
-        <button type="button" className="key go" onClick={() => void session.resume()}>Go to the line</button>
-        <button type="button" className="link" onClick={session.finish}>End session</button>
-      </>}
-
-      {phase === "done" && <div className="after">
-        {reps.length > 0 && <p className="count">{seconds(Math.min(...reps.map((rep) => rep.ms)))}</p>}
-        <p className="sub">Best of today’s {session.plan?.distance}m, timed by hand. {slowdown(reps)}</p>
-        <Tiles label="Worst calf or foot pain while running" value={answer(session.sessionId, "after")} onChange={(level) => check(session.sessionId, "after", level)}
-          items={[{ key: 0, title: "None" }, { key: 1, title: "1 to 2" }, { key: 2, title: "3 to 4" }, { key: 3, title: "5+" }]} />
-        {(answer(session.sessionId, "after") ?? 0) >= 2 && <p className="note">Thanks. Take it easy for a few days, and no barefoot sprints until mornings feel normal. If it hurts to walk, get it checked.</p>}
-        <Reps reps={reps} drop={session.drop} />
-        <button type="button" className="key go" onClick={session.close}>Done</button>
-      </div>}
       <p className="sub" role="status">{notice}</p>
     </main>
   );
