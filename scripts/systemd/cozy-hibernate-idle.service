@@ -1,0 +1,15 @@
+[Unit]
+Description=Stop idle Docker stacks
+Documentation=https://github.com/cozycommons/cc/blob/main/docs/scale-to-zero.md
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/cozy-hibernate idle-check
+TimeoutStartSec=10min
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=cozy-hibernate

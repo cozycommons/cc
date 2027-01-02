@@ -1,0 +1,20 @@
+[Unit]
+Description=Wake sleeping Docker stacks on the next visit
+Documentation=https://github.com/cozycommons/cc/blob/main/docs/scale-to-zero.md
+Requires=cozy-hibernate.socket
+After=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/sbin/cozy-hibernate serve
+MemoryMax=96M
+TasksMax=256
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=cozy-hibernate
+# The folder Traefik watches differs per host. Add it in a drop-in for both services:
+#   [Service]
+#   ReadWritePaths=<Traefik file provider folder>
