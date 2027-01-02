@@ -835,4 +835,105 @@ describe('P2 regression: WebBlePanel reconnect failure, unexpected GATT disconne
     expect(harness.container.textContent).toContain('Disconnect (GR_IV_TEST)');
     expect(mount1Notices).toHaveLength(0);
   });
+
+  it('snapshots all 3 camera slots read-only while locked and shows post-write U1/U2/U3 Save Settings guard', async () => {
+    const sim = makeSimulatedBleDevice(0x01); // Daylight
+    const bluetooth = { requestDevice: vi.fn().mockResolvedValue(sim.device) };
+    const notices: string[] = [];
+
+    harness = createDomHarness({ bluetooth });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: (msg) => notices.push(msg),
+      }),
+    );
+
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+
+    // Read-Only Lock is ON; no U-mode guard yet and no JSON download yet
+    expect(harness.container.textContent).toContain('Read-Only Lock On');
+    expect(harness.container.textContent).not.toContain('Save U1/U2/U3 on the camera');
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+
+    // 1. Click "Snapshot All 3 Slots" while Read-Only Lock is ON -> 0 writes, saves all 3 slots, enables JSON download
+    await harness.clickButton('Snapshot All 3 Slots');
+    await flushMicrotasks();
+
+    expect(sim.shootingWriteCount()).toBe(0);
+    expect(harness.container.textContent).toContain('Read-Only Lock On');
+    expect(harness.container.textContent).toContain('Saved read-only snapshot of Custom 1-3 and global WB (Daylight) (3 new backups).');
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);
+    expect(harness.findButtons('Restore Selected Custom 3')).toHaveLength(1);
+
+    // Verify backups exist for Custom 1, 2, and 3 in localStorage
+    const stored = JSON.parse(harness.localStorage.getItem('colorful.gr4.backups.v2') ?? '[]') as { slot: number }[];
+    expect(stored.map(r => r.slot).sort()).toEqual([1, 2, 3]);
+
+    // 2. Unlock, confirm, and write Custom 3 -> U1/U2/U3 Save Settings guard banner appears & stale JSON download clears
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    await harness.clickButton('Read-Only Lock On');
+    await flushMicrotasks();
+    expect(harness.container.textContent).toContain('Read-Only Lock Off');
+
+    await harness.clickButton('Write Custom 3');
+    await flushMicrotasks();
+
+    expect(sim.shootingWriteCount()).toBeGreaterThan(0);
+    expect(harness.container.textContent).toContain('Save U1/U2/U3 on the camera before turning the mode dial');
+    expect(harness.container.textContent).toContain('Menu -> Save Settings -> U1 / U2 / U3');
+    // Pre-write 3-slot JSON bundle must be cleared after mutating the camera!
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+
+    // 3. Subsequent failed write clears the previous U-mode guard banner instead of leaving stale instructions
+    sim.setFailNextWrite();
+    await harness.clickButton('Read-Only Lock On');
+    await flushMicrotasks();
+    await harness.clickButton('Write Custom 3');
+    await flushMicrotasks();
+    expect(harness.container.textContent).not.toContain('Save U1/U2/U3 on the camera before turning the mode dial');
+
+    // 4. Fresh 3-slot capture re-enables JSON download; failed recapture clears stale JSON bundle!
+    await harness.clickButton('Snapshot All 3 Slots');
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);
+    const failedRecaptureGate = sim.gateNextWbRead();
+    await harness.clickButton('Snapshot All 3 Slots');
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+    await React.act(async () => {
+      failedRecaptureGate.reject(new Error('Incomplete WB read'));
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+    expect(harness.container.textContent).toContain('Incomplete WB read');
+
+    // Read-Only Diagnostic also clears stale JSON bundle after a fresh capture
+    await harness.clickButton('Snapshot All 3 Slots');
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);
+    await harness.clickButton('Read-Only Diagnostic');
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+
+    // 5. Verified write + Snapshot All 3 Slots followed by 2x Reconnect Check clears both U-mode guard & JSON bundle
+    vi.useFakeTimers();
+    await harness.clickButton('Read-Only Lock On');
+    await flushMicrotasks();
+    await harness.clickButton('Write Custom 3');
+    await flushMicrotasks();
+    expect(harness.container.textContent).toContain('Save U1/U2/U3 on the camera before turning the mode dial');
+    await harness.clickButton('Snapshot All 3 Slots');
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);
+
+    await harness.clickButton('2x Reconnect Check');
+    await React.act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await flushMicrotasks();
+    expect(harness.container.textContent).not.toContain('Save U1/U2/U3 on the camera before turning the mode dial');
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+  });
 });

@@ -18,6 +18,7 @@ from arcade.web_profiles import (
     DAY_SECONDS,
     ProfileConflict,
     WebProfileStore,
+    issue_launch_ticket,
     issue_profile_token,
     verify_profile_token,
 )
@@ -301,3 +302,48 @@ def test_web_profile_token_allows_live_test_accounts_and_rejects_revoked_anon_an
         "/arcade/web-profiles/bo1-ranked/token",
         headers={"Authorization": "Bearer czc_notallowed"},
     ).status_code == 401
+
+
+def test_member_web_launch_profile_requires_matching_user(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    env.app.state.arcade_web_profiles = WebProfileStore(env.client)
+    player = TestClient(env.app, base_url=PLAYER)
+
+    alice_ticket = issue_launch_ticket("alice", "halo-ce", env.digest)["ticket"]
+    alice_headers = {"x-profile-token": issue_profile_token("alice", "halo-ce", display_name="Alice")["token"]}
+    bob_headers = {"x-profile-token": issue_profile_token("bob", "halo-ce", display_name="Bob")["token"]}
+
+    save_b64 = _b64(b"alice-save")
+
+    # Same-user GET and PUT succeed.
+    initial = player.get(f"/arcade/w/{alice_ticket}/profile", headers=alice_headers)
+    assert initial.status_code == 200
+    assert initial.json()["synced"] is False
+    assert initial.json()["user_id"] == "alice"
+
+    saved = player.put(
+        f"/arcade/w/{alice_ticket}/profile",
+        headers=alice_headers,
+        json={"base_rev": 0, "files": {"save/u/profile/savegame.bin": save_b64}},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["rev"] == 1
+
+    fetched = player.get(f"/arcade/w/{alice_ticket}/profile", headers=alice_headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["synced"] is True
+    assert fetched.json()["files"] == {"save/u/profile/savegame.bin": save_b64}
+
+    # Cross-user profile token on Alice's launch ticket is rejected with 403 for both GET and PUT.
+    assert player.get(f"/arcade/w/{alice_ticket}/profile", headers=bob_headers).status_code == 403
+    assert player.put(
+        f"/arcade/w/{alice_ticket}/profile",
+        headers=bob_headers,
+        json={"base_rev": 0, "files": {"save/u/profile/savegame.bin": _b64(b"bob-save")}},
+    ).status_code == 403
+
+    # Missing profile token still returns 401, and Alice's saved data is unchanged.
+    assert player.get(f"/arcade/w/{alice_ticket}/profile").status_code == 401
+    assert player.get(f"/arcade/w/{alice_ticket}/profile", headers=alice_headers).json()["files"] == {
+        "save/u/profile/savegame.bin": save_b64,
+    }

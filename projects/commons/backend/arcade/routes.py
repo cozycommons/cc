@@ -1685,10 +1685,18 @@ def _serve_web_bundle_map_file(
     raise HTTPException(404)
 
 
-def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+def _serve_web_bundle_get_profile(
+    game_id: str,
+    request: Request,
+    profiles: WebProfileStore,
+    *,
+    expected_user: str | None = None,
+) -> JSONResponse:
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
+    if expected_user is not None and claims["user_id"] != expected_user:
+        raise HTTPException(403, "Profile token does not match launch ticket user")
     saved = profiles.get(claims["user_id"], game_id)
     if saved is None:
         return JSONResponse(
@@ -1712,10 +1720,18 @@ def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebP
     )
 
 
-async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+async def _serve_web_bundle_put_profile(
+    game_id: str,
+    request: Request,
+    profiles: WebProfileStore,
+    *,
+    expected_user: str | None = None,
+) -> JSONResponse:
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
+    if expected_user is not None and claims["user_id"] != expected_user:
+        raise HTTPException(403, "Profile token does not match launch ticket user")
     return await _save_profile(profiles, claims["user_id"], game_id, request, claims.get("display_name"), dict(WEB_BUNDLE_HEADERS))
 
 
@@ -2056,7 +2072,7 @@ def member_web_launch_get_profile(
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
-    return _serve_web_bundle_get_profile(claims["game"], request, profiles)
+    return _serve_web_bundle_get_profile(claims["game"], request, profiles, expected_user=claims.get("user_id"))
 
 
 @router.put("/w/{ticket}/profile")
@@ -2068,7 +2084,7 @@ async def member_web_launch_put_profile(
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
-    return await _serve_web_bundle_put_profile(claims["game"], request, profiles)
+    return await _serve_web_bundle_put_profile(claims["game"], request, profiles, expected_user=claims.get("user_id"))
 
 
 @router.get("/w/{ticket}/{asset_path:path}")
