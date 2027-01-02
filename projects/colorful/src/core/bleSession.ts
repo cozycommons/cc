@@ -134,17 +134,31 @@ function readHistory(store: BackupStore): { readonly records: SlotBackupRecord[]
   }
 }
 
-function writeHistory(store: BackupStore, records: readonly SlotBackupRecord[], rawCorrupt: string | null = null): void {
+function writeHistory(
+  store: BackupStore,
+  records: readonly SlotBackupRecord[],
+  rawCorrupt: string | null = null,
+  protectedIds?: ReadonlySet<string>,
+): void {
   if (rawCorrupt !== null && store.getItem(`${HISTORY_KEY}.corrupt`) === null) {
     store.setItem(`${HISTORY_KEY}.corrupt`, rawCorrupt);
   }
-  const pruned = pruneHistory(records);
+  const pruned = pruneHistory(records, protectedIds);
   store.setItem(HISTORY_KEY, JSON.stringify(pruned.map(serializeRecord)));
 }
 
-function pruneHistory(records: readonly SlotBackupRecord[]): SlotBackupRecord[] {
+function pruneHistory(
+  records: readonly SlotBackupRecord[],
+  protectedIds?: ReadonlySet<string>,
+): SlotBackupRecord[] {
   if (records.length <= MAX_BACKUPS) return [...records];
   const keep = new Set<string>();
+  // 0. Always preserve explicitly protected IDs (e.g. all 3 slots from an active capture).
+  if (protectedIds) {
+    for (const record of records) {
+      if (protectedIds.has(record.id)) keep.add(record.id);
+    }
+  }
   // 1. Always preserve the newest backups unconditionally so a fresh write is never evicted.
   const recentReserve = Math.min(16, records.length);
   for (let i = records.length - recentReserve; i < records.length; i += 1) {
@@ -429,6 +443,9 @@ export class Gr4Session {
       if (latestForDeviceSlot && bytesFingerprint(latestForDeviceSlot) === fp) {
         records.push(latestForDeviceSlot);
       } else {
+        const hasPendingForSlot = history.some(
+          existing => existing.deviceId === this.device.id && existing.slot === item.slot && existing.pending,
+        );
         const record: SlotBackupRecord = {
           id: crypto.randomUUID(),
           slot: item.slot,
@@ -436,7 +453,7 @@ export class Gr4Session {
           deviceName,
           savedAt,
           pending: false,
-          duringRetry: false,
+          duringRetry: hasPendingForSlot,
           data: item.data.slice(),
           name: item.name.slice(),
           wb: wb.slice(),
@@ -448,7 +465,8 @@ export class Gr4Session {
     }
 
     if (addedCount > 0) {
-      writeHistory(store, nextHistory, rawCorrupt);
+      const protectedIds = new Set(records.map(record => record.id));
+      writeHistory(store, nextHistory, rawCorrupt, protectedIds);
     }
 
     const bundle: CameraBackupBundleV1 = {

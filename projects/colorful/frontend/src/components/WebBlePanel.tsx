@@ -480,6 +480,8 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     setLocked(true);
     setSlots([]);
     setWbState({ kind: 'refreshing' });
+    setLastBundle(null);
+    setShowUModeGuard(false);
     try {
       for (let round = 1; round <= 2; round += 1) {
         if (!mountedRef.current || sessionEpochRef.current !== activeEpoch) return;
@@ -565,6 +567,8 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     setLocked(true);
     await run(async () => {
       if (!mountedRef.current || sessionEpochRef.current !== opEpoch || opSession.isInvalidated()) return;
+      setShowUModeGuard(false);
+      setLastBundle(null);
       setSlots([]);
       setWbState({ kind: 'refreshing' });
       let report: Awaited<ReturnType<Gr4Session['apply']>>;
@@ -591,7 +595,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
       const warningText = report.warning ? ` Warning: ${report.warning}` : '';
       const message = `Custom ${slot} ${action.kind} ${report.verified ? 'verified' : 'failed verification'}. Data: ${data}. Name: ${name}. Global ${mode}: ${wb}.${warningText}`;
       setResult({ message, error: !report.verified });
-      setShowUModeGuard(true);
+      setShowUModeGuard(report.verified);
       appendLog(message);
       await readSnapshot(opSession, opEpoch, ownerToken).catch(() => {
         if (!mountedRef.current || sessionEpochRef.current !== opEpoch) return;
@@ -694,6 +698,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
             onClick={() => {
               const ownerToken = ownedRef.current?.token;
               if (session && ownerToken) {
+                setLastBundle(null);
                 void run(() => readSnapshot(session, sessionEpochRef.current, ownerToken));
               }
             }}

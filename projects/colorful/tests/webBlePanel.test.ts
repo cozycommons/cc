@@ -871,7 +871,7 @@ describe('P2 regression: WebBlePanel reconnect failure, unexpected GATT disconne
     const stored = JSON.parse(harness.localStorage.getItem('colorful.gr4.backups.v2') ?? '[]') as { slot: number }[];
     expect(stored.map(r => r.slot).sort()).toEqual([1, 2, 3]);
 
-    // 2. Unlock, confirm, and write Custom 3 -> U1/U2/U3 Save Settings guard banner appears
+    // 2. Unlock, confirm, and write Custom 3 -> U1/U2/U3 Save Settings guard banner appears & stale JSON download clears
     vi.stubGlobal('confirm', vi.fn(() => true));
     await harness.clickButton('Read-Only Lock On');
     await flushMicrotasks();
@@ -883,15 +883,42 @@ describe('P2 regression: WebBlePanel reconnect failure, unexpected GATT disconne
     expect(sim.shootingWriteCount()).toBeGreaterThan(0);
     expect(harness.container.textContent).toContain('Save U1/U2/U3 on the camera before turning the mode dial');
     expect(harness.container.textContent).toContain('Menu -> Save Settings -> U1 / U2 / U3');
+    // Pre-write 3-slot JSON bundle must be cleared after mutating the camera!
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
 
-    // 3. Dismiss hides the guard banner cleanly
-    await harness.clickButton('Dismiss');
+    // 3. Subsequent failed write clears the previous U-mode guard banner instead of leaving stale instructions
+    sim.setFailNextWrite();
+    await harness.clickButton('Read-Only Lock On');
+    await flushMicrotasks();
+    await harness.clickButton('Write Custom 3');
     await flushMicrotasks();
     expect(harness.container.textContent).not.toContain('Save U1/U2/U3 on the camera before turning the mode dial');
 
-    // 4. Disconnect clears Download 3-Slot JSON state
-    await harness.clickButton('Disconnect (GR_IV_TEST)');
+    // 4. Fresh 3-slot capture re-enables JSON download; Read-Only Diagnostic clears stale JSON bundle
+    await harness.clickButton('Snapshot All 3 Slots');
     await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);
+    await harness.clickButton('Read-Only Diagnostic');
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+
+    // 5. Verified write + Snapshot All 3 Slots followed by 2x Reconnect Check clears both U-mode guard & JSON bundle
+    vi.useFakeTimers();
+    await harness.clickButton('Read-Only Lock On');
+    await flushMicrotasks();
+    await harness.clickButton('Write Custom 3');
+    await flushMicrotasks();
+    expect(harness.container.textContent).toContain('Save U1/U2/U3 on the camera before turning the mode dial');
+    await harness.clickButton('Snapshot All 3 Slots');
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);
+
+    await harness.clickButton('2x Reconnect Check');
+    await React.act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await flushMicrotasks();
+    expect(harness.container.textContent).not.toContain('Save U1/U2/U3 on the camera before turning the mode dial');
     expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
   });
 });
