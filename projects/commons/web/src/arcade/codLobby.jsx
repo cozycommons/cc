@@ -286,10 +286,10 @@ export function RankBar({ level, title = `Level ${level}`, fraction, left, note 
   );
 }
 
-export function ControlsPanel({ mouse, keys, children }) {
+export function ControlsPanel({ mouse, keys, title, children }) {
   return (
-    <section className="halo-card" aria-label="Controls">
-      <h2>Keyboard and mouse</h2>
+    <section className="halo-card" aria-label={title || 'Controls'}>
+      <h2>{title || 'Keyboard and mouse'}</h2>
       {mouse && <MouseSetting {...mouse} />}
       <dl className="cod-keys">
         {keys.map(([action, key]) => <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}

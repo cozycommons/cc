@@ -15,7 +15,7 @@ SPEC.loader.exec_module(start)
 # These are response links, request Origin/Referer headers, sandbox constants, or
 # offline commands main:app never imports (bikes.ingest), not API destinations. Scope exemptions to the file so a new caller needs review.
 NON_EGRESS = {
-    'cozycommons.dev': {'arcade/agent_tools.py', 'arcade/routes.py', 'bikes/routes.py', 'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
+    'cozycommons.dev': {'arcade/agent_tools.py', 'arcade/mw2_fridge.py', 'arcade/routes.py', 'bikes/routes.py', 'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
                        'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py', 'spotify/routes.py',
                        'trips/agent_tools.py', 'floor_planner/agent_tools.py', 'smart_home/agent_tools.py',
                        'cc_mcp/commons_tools.py', 'fridge/routes.py',
@@ -28,8 +28,8 @@ NON_EGRESS = {
     'fantasy.espn.com': {'espn/team_claims.py'},
     'venmo.com': {'venmo/links.py'},
     # Arcade lists browser parent origins for its frame, not outbound destinations.
-    'localhost': {'main.py', 'dice/notifications.py', 'arcade/origin.py', 'test_accounts/routes.py', 'scripts/profile_startup.py'},
-    '127.0.0.1': {'main.py', 'runtime_policy.py', 'trips/local.py', 'arcade/origin.py', 'test_accounts/routes.py',
+    'localhost': {'main.py', 'dice/notifications.py', 'arcade/origin.py', 'arcade/mw2_fridge.py', 'test_accounts/routes.py', 'scripts/profile_startup.py'},
+    '127.0.0.1': {'main.py', 'runtime_policy.py', 'trips/local.py', 'arcade/origin.py', 'arcade/mw2_fridge.py', 'test_accounts/routes.py',
                   'scripts/profile_startup.py'},
     's3.amazonaws.com': {'bikes/ingest.py'},
     'download.bbbike.org': {'bikes/basemap.py'},

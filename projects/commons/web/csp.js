@@ -40,8 +40,8 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
   // The Arcade player frame, on the API until a separate player origin is configured.
   const origins = [api, ...(playerValue ? [new URL(serviceUrl(playerValue)).origin] : [])];
   const frames = origins.map((o) => o + '/arcade/frame');
-  // The hidden page that fills the game's own file store from a Black Ops room.
-  const generalFrames = [...frames, api + '/arcade/bo1/web/keep'];
+  // The hidden pages that fill a game's own file store from its lobby: Black Ops and Modern Warfare 2.
+  const generalFrames = [...frames, api + '/arcade/bo1/web/keep', api + '/arcade/mw2/web/preload'];
   const arcadeFrames = [...frames, ...origins.map((o) => o + '/arcade/w/')];
   const websocket = supabase.replace(/^http/, 'ws');
   const upload = uploadValue ? new URL(serviceUrl(uploadValue)).origin : '';

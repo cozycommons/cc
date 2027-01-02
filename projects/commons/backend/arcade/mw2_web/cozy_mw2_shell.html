@@ -106,6 +106,14 @@
     border: 1px solid var(--line); color: #fff; font: 600 14px/1.3 system-ui, sans-serif; text-align: center; cursor: pointer;
   }
   #match-note[hidden] { display: none; }
+  #menu-keys-hint {
+    position: fixed; z-index: 3; bottom: 14px; left: 50%; transform: translateX(-50%);
+    max-width: calc(100vw - 260px); padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px;
+    background: rgba(8, 13, 13, 0.78); color: var(--dim); font: 500 12px/1.4 system-ui, sans-serif;
+    text-align: center; pointer-events: none;
+  }
+  #menu-keys-hint[hidden] { display: none; }
+  #menu-keys-hint b { color: #fff; font-weight: 600; }
   #stopped {
     position: fixed; inset: 0; z-index: 10; display: grid; align-content: center;
     padding: 10vh 8vw; background: rgba(5, 8, 9, 0.94); color: #fff;
@@ -158,6 +166,7 @@
 <div id="stage">
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
   <div id="match-note" role="status" title="Click to dismiss" hidden></div>
+  <div id="menu-keys-hint" hidden><b>↑↓ / WASD</b> Navigate · <b>Enter / Space</b> Select · <b>Esc / Backspace</b> Back · <b>Q / E</b> Tabs · <b>Click</b> to aim</div>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
       <div class="splash-kicker">Xbox 360 TU6 · WebGPU</div>
@@ -328,7 +337,7 @@
   };
   var TITLE_MENU_HINT = 'Arrows + Space / Enter (or controller) \u2192 System Link \u2192 Join Game';
   var TEAM_SELECT_HINT = 'Arrows + Space / Enter to pick team & class \u00b7 Click game to aim \u00b7 Esc to pause';
-  var JOIN_BROWSER_HINT = 'Press Space / Enter (A) to join host \u00b7 R/F (X) to refresh \u00b7 C (B) back';
+  var JOIN_BROWSER_HINT = 'Press Space / Enter (A) to join host \u00b7 R/F (X) to refresh \u00b7 Esc / Backspace (B) back';
   function mapDisplayName(id) { return MAP_LABELS[id] || id; }
   function gametypeDisplayName(id) { return GAMETYPE_LABELS[id] || id; }
   function resolvedMap() {
@@ -632,7 +641,17 @@
     toggle.setAttribute('aria-expanded', String(open));
     if (open && document.pointerLockElement) document.exitPointerLock();
     if (!open && started) canvas.focus();
+    updateMenuKeysHint();
   }
+
+  var lastIoActivityAt = 0;
+
+  function updateMenuKeysHint() {
+    $('menu-keys-hint').hidden = !(started && !crashed && $('boot-splash').hidden
+      && hud.classList.contains('collapsed') && !document.pointerLockElement
+      && readDvar('cl_ingame') !== '1');
+  }
+  document.addEventListener('pointerlockchange', updateMenuKeysHint);
 
   function showLog() {
     if (!logDetails.open) return;
@@ -718,6 +737,7 @@
     logLines.push(text);
     if (logLines.length > 400) logLines.splice(0, logLines.length - 400);
     showLog();
+    if (/\[(io|fridge|gsc)\]/i.test(text)) lastIoActivityAt = performance.now();
     var ioMatch = ioRangesPattern.exec(text);
     if (ioMatch) {
       var mb = parseFloat(ioMatch[1]);
@@ -799,6 +819,7 @@
     if (splashRaf) { cancelAnimationFrame(splashRaf); splashRaf = 0; }
     if (splashIntelTimer) { clearInterval(splashIntelTimer); splashIntelTimer = 0; }
     $('boot-splash').hidden = true;
+    updateMenuKeysHint();
     if (revealHint && !crashed) {
       startGuestMatchWatch();
     }
@@ -808,6 +829,7 @@
     // Only hide it: the frame loop goes on so that the boot times are still recorded.
     splashDismissedByUser = true;
     $('boot-splash').hidden = true;
+    updateMenuKeysHint();
     startGuestMatchWatch();
     if (started && hud.classList.contains('collapsed')) canvas.focus();
   });
@@ -845,6 +867,7 @@
     }, 5000);
     if (label) label.textContent = formatSplashStatus(0);
     $('boot-splash').hidden = false;
+    updateMenuKeysHint();
     function frame(now) {
       if (boot.firstFrameMs === null && window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
         boot.firstFrameMs = Math.round(now - splashStartedAt);
@@ -954,25 +977,79 @@
     event.stopImmediatePropagation();
     if (!event.repeat) setDrawer(hud.classList.contains('collapsed'));
   }, true);
-  // Translate Enter -> Space (Xbox A) on canvas so players can confirm Xbox 360 menus
-  // (Title, System Link, Choose Team, Choose Class) with either Enter or Space; Esc/P still pause.
-  function translateMenuEnter(event) {
-    if (event.code !== 'Enter' || !event.isTrusted || !started || crashed) return;
-    var activeTag = document.activeElement && document.activeElement.tagName;
-    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || activeTag === 'BUTTON') return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    window.dispatchEvent(new KeyboardEvent(event.type, {
-      code: 'Space',
-      key: ' ',
-      keyCode: 32,
-      which: 32,
+  // PC keys for the Xbox 360 menus. Each one is sent to the engine as the key that it already binds to the pad button.
+  var ENGINE_KEYS = {
+    Space: { key: ' ', keyCode: 32 }, // A: select
+    KeyC: { key: 'c', keyCode: 67 }, // B: back
+    KeyQ: { key: 'q', keyCode: 81 }, // LB: previous tab
+    KeyG: { key: 'g', keyCode: 71 }, // RB: next tab
+  };
+
+  function menuKeyFor(code) {
+    if (code === 'Enter') return 'Space';
+    var unlocked = !document.pointerLockElement;
+    if (code === 'BracketLeft' || code === 'PageUp') return unlocked ? 'KeyQ' : null;
+    if (code === 'BracketRight' || code === 'PageDown') return unlocked ? 'KeyG' : null;
+    if (code !== 'Backspace' && code !== 'Escape' && code !== 'KeyE') return null;
+    // In a match Esc stays pause and E stays melee.
+    var inMenus = readDvar('cl_ingame') !== '1';
+    if (code === 'Backspace') return unlocked || inMenus ? 'KeyC' : null;
+    if (code === 'Escape') return inMenus ? 'KeyC' : null;
+    return inMenus && unlocked ? 'KeyG' : null;
+  }
+
+  function sendEngineKey(type, code, repeat) {
+    var mapped = ENGINE_KEYS[code];
+    window.dispatchEvent(new KeyboardEvent(type, {
+      code: code,
+      key: mapped.key,
+      keyCode: mapped.keyCode,
+      which: mapped.keyCode,
+      repeat: Boolean(repeat),
       bubbles: true,
       cancelable: true,
     }));
   }
-  window.addEventListener('keydown', translateMenuEnter, true);
-  window.addEventListener('keyup', translateMenuEnter, true);
+
+  // What each held key was sent as. The match or the mouse lock can change before the key comes up, and releasing
+  // another key than the one that was pressed would leave that one stuck.
+  var heldMenuKeys = new Map();
+
+  function releaseMenuKey(code) {
+    var mapped = heldMenuKeys.get(code);
+    if (!mapped) return false;
+    heldMenuKeys.delete(code);
+    sendEngineKey('keyup', mapped, false);
+    return true;
+  }
+
+  function translateMenuKeys(event) {
+    if (!event.isTrusted) return;
+    var mapped;
+    if (event.type === 'keyup') {
+      if (!releaseMenuKey(event.code)) return;
+    } else {
+      if (!started || crashed) return;
+      var activeTag = document.activeElement && document.activeElement.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || activeTag === 'BUTTON') return;
+      if (event.repeat) {
+        // A key that went down as itself stays itself until it comes up.
+        mapped = heldMenuKeys.get(event.code);
+      } else {
+        releaseMenuKey(event.code);
+        mapped = menuKeyFor(event.code);
+      }
+      if (!mapped) return;
+      heldMenuKeys.set(event.code, mapped);
+      sendEngineKey('keydown', mapped, event.repeat);
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  window.addEventListener('keydown', translateMenuKeys, true);
+  window.addEventListener('keyup', translateMenuKeys, true);
+  // The page gets no keyup for a key that is released in another window.
+  window.addEventListener('blur', function() { Array.from(heldMenuKeys.keys()).forEach(releaseMenuKey); });
   $('fullscreen').addEventListener('click', function() {
     var stage = $('stage');
     if (document.fullscreenElement) document.exitFullscreen();
@@ -1060,6 +1137,7 @@
     }
     sampleTrace();
     showTrace();
+    updateMenuKeysHint();
   }, 1000);
 
   // In the order of HitchCause in the engine's hitch_ring.h.
@@ -1402,6 +1480,8 @@
     }
     args.push('--web_opfs_root=mw2mp');
     args.push('--webgpu_shader_cache_dir=mw2mp-shader-cache/v1');
+    // Keeps one pipeline list per map in OPFS, which the engine prewarms on the next launch of that map.
+    args.push('--webgpu_pipeline_map=' + resolvedMap());
     // Disable competing 60 Hz guest VBlank/r_vsync and bound GPU frame queueing for low-latency mouse aim.
     args.push('--mw2x360_guest_vsync=false', '--vsync=false');
     args.push('--webgpu_low_latency=true', '--webgpu_max_frames_in_flight=1');
@@ -1432,8 +1512,8 @@
     return new Promise(function(resolve) {
       if (crashed) { resolve(); return; }
       if (document.activeElement && document.activeElement !== canvas) canvas.focus();
-      var key = code === 'Space' ? ' ' : code;
-      var vk = code === 'Space' ? 32 : (code === 'ArrowDown' ? 40 : (code === 'ArrowUp' ? 38 : 0));
+      var key = code === 'Space' ? ' ' : (code === 'KeyC' ? 'c' : code);
+      var vk = code === 'Space' ? 32 : (code === 'ArrowDown' ? 40 : (code === 'ArrowUp' ? 38 : (code === 'KeyC' ? 67 : 0)));
       window.dispatchEvent(new KeyboardEvent('keydown', { code: code, key: key, keyCode: vk, which: vk, bubbles: true, cancelable: true }));
       setTimeout(function() {
         window.dispatchEvent(new KeyboardEvent('keyup', { code: code, key: key, keyCode: vk, which: vk, bubbles: true, cancelable: true }));
@@ -1441,6 +1521,24 @@
       }, holdMs || 120);
     });
   }
+
+  // With every game file on this device the menus answer at once. Over the network they need much longer.
+  function filesReadyLocally() {
+    return filePrefetch.totalMb > 0 && !filePrefetch.active
+      && filePrefetch.cachedMb + filePrefetch.fetchedMb >= filePrefetch.totalMb - 0.5;
+  }
+
+  // Milliseconds. Each menu step is [key held, wait after it].
+  var WAN_PACING = {
+    start: 400, down: [120, 350], openSystemLink: [120, 1300], createGame: [120, 1400],
+    settle: 750, afterDvars: 300, startGame: [120, 1200],
+  };
+  var LOCAL_PACING = {
+    start: 200, down: [110, 220], openSystemLink: [120, 850], createGame: [120, 950],
+    settle: 500, afterDvars: 220, startGame: [120, 800],
+  };
+  var WAN_READY = { frames: 120, settled: 3, uiMs: 2200 };
+  var LOCAL_READY = { frames: 60, settled: 2, uiMs: 750 };
 
   function startMatchAutomation() {
     if (!isAutostart) return;
@@ -1475,7 +1573,7 @@
           queueConsoleCommand('set bots_main 1');
           queueConsoleCommand('set bots_main_firstIsHost 1');
           queueConsoleCommand('set bots_main_waitForHostTime 1');
-          queueConsoleCommand('set bots_main_awareness_quality 1');
+          queueConsoleCommand('set bots_main_awareness_quality ' + (bots >= 12 ? 2 : 1));
           queueConsoleCommand('set bots_manage_fill ' + bots);
           // Mode 1 counts only bots, so humans never take a requested bot's place.
           queueConsoleCommand('set bots_manage_fill_mode 1');
@@ -1494,36 +1592,39 @@
     // Drive MW2's own System Link menu so START GAME runs map load inside Com_Frame's setjmp frame
     // (direct Cmd_ExecuteSingleCommand("map ...") runs outside Com_Frame_Try_Block_Function and triggers an uncaught longjmp).
     async function driveHostIntoMatch() {
+      var local = filesReadyLocally();
+      var pace = local ? LOCAL_PACING : WAN_PACING;
+      var tap = function(code, step) { return tapMenuKey(code, step[0], step[1]); };
       mapIssuedAt = performance.now();
       splashPhase = 'match-setup';
       splashThawText = '';
       applyLobbyDvars(true);
-      appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
+      appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ', pacing=' + (local ? 'local' : 'wan') + ')');
 
-      await new Promise(function(r) { setTimeout(r, 400); });
+      await new Promise(function(r) { setTimeout(r, pace.start); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Title menu: XBOX LIVE -> SPLIT SCREEN -> SYSTEM LINK -> Enter System Link
-      await tapMenuKey('ArrowDown', 120, 350);
-      await tapMenuKey('ArrowDown', 120, 350);
+      await tap('ArrowDown', pace.down);
+      await tap('ArrowDown', pace.down);
       setupProgress = 0.3;
-      await tapMenuKey('Space', 120, 1300);
+      await tap('Space', pace.openSystemLink);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // System Link menu: JOIN GAME -> CREATE GAME -> Enter System Link Setup
       setupProgress = 0.5;
-      await tapMenuKey('ArrowDown', 120, 350);
-      await tapMenuKey('Space', 120, 1400);
+      await tap('ArrowDown', pace.down);
+      await tap('Space', pace.createGame);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Lock requested map, gametype & classes in System Link Setup, then press START GAME (A).
       // Give System Link sign-in + unlock pass breathing room before writing all five custom classes.
       setupProgress = 0.8;
-      await new Promise(function(r) { setTimeout(r, 750); });
+      await new Promise(function(r) { setTimeout(r, pace.settle); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       applyLobbyDvars(false);
-      await new Promise(function(r) { setTimeout(r, 300); });
+      await new Promise(function(r) { setTimeout(r, pace.afterDvars); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       splashPhase = 'loading-map';
       enteringAt = performance.now();
-      await tapMenuKey('Space', 120, 1200);
+      await tap('Space', pace.startGame);
 
       for (var attempt = 1; attempt <= 16; attempt += 1) {
         if (crashed) return;
@@ -1547,6 +1648,24 @@
             return;
           }
           appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; retrying START GAME (' + attempt + '/16)');
+          await tapMenuKey('Space', 120, 1000);
+        } else if (attempt === 14) {
+          if (readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
+            matchConfirmed = true;
+            return;
+          }
+          // Only back out if I/O has been idle for >=8s (proving no map/GSC load is in progress),
+          // which recovers if a slow System Link transition swallowed ArrowDown into JOIN GAME.
+          if (lastIoActivityAt > 0 && (performance.now() - lastIoActivityAt) < 8000) {
+            await new Promise(function(r) { setTimeout(r, 1500); });
+            continue;
+          }
+          appendLog('[cozy] still on menu with idle I/O at attempt 14/16; backing out of JOIN GAME -> CREATE GAME -> START GAME');
+          await tapMenuKey('KeyC', 120, 450);
+          if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
+          await tapMenuKey('ArrowDown', 120, 350);
+          await tapMenuKey('Space', 120, 1300);
+          if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
           await tapMenuKey('Space', 120, 1000);
         } else {
           await new Promise(function(r) { setTimeout(r, 1500); });
@@ -1596,14 +1715,15 @@
         return;
       }
       var frames = Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
-      var uiReady = uiMap !== null && clIngame === '0' && frames >= 120 && frames > prevFrames;
+      var ready = filesReadyLocally() ? LOCAL_READY : WAN_READY;
+      var uiReady = uiMap !== null && clIngame === '0' && frames >= ready.frames && frames > prevFrames;
       prevFrames = frames;
       if (uiMap !== null) {
         frontendDvarsSeen = true;
         if (!firstUiSeenAt) firstUiSeenAt = performance.now();
       }
       settled = uiReady ? settled + 1 : 0;
-      if (settled < 3 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 2200) {
+      if (settled < ready.settled || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < ready.uiMs) {
         setTimeout(pollReady, 250);
         return;
       }
@@ -1707,31 +1827,40 @@
     if (prefetchAbort) prefetchAbort.abort();
   }
 
-  function prefetchBlocks(areaUrl, manifestFiles, names) {
-    var base = areaUrl.replace(/\/+$/, '') + '/';
+  function fileBlocks(areaUrl, file) {
+    var size = file ? Number(file.size) : 0;
+    if (!file || !file.sha256 || !Number.isSafeInteger(size) || size <= 0) return [];
+    var url = areaUrl.replace(/\/+$/, '') + '/' + String(file.path).split('/').map(encodeURIComponent).join('/');
+    if (!isSameOriginFridgeUrl(url)) return [];
     var blocks = [];
-    names.forEach(function(name) {
-      var file = manifestFiles.find(function(entry) {
+    for (var start = 0; start < size; start += PREFETCH_BLOCK_BYTES) {
+      var length = Math.min(PREFETCH_BLOCK_BYTES, size - start);
+      blocks.push({
+        url: url,
+        sha256: String(file.sha256),
+        start: start,
+        length: length,
+        size: size,
+        key: 'https://bo1-range-cache.local/' + encodeURIComponent(String(file.sha256)) + '/' + start + '-' + length,
+      });
+    }
+    return blocks;
+  }
+
+  function prefetchBlocks(areaUrl, manifestFiles, names) {
+    return names.flatMap(function(name) {
+      return fileBlocks(areaUrl, manifestFiles.find(function(entry) {
         var path = '/' + String((entry && entry.path) || '').toLowerCase();
         return path.slice(-name.length - 1) === '/' + name && path.indexOf('/mods/') !== 0;
-      });
-      var size = file ? Number(file.size) : 0;
-      if (!file || !file.sha256 || !Number.isSafeInteger(size) || size <= 0) return;
-      var url = base + String(file.path).split('/').map(encodeURIComponent).join('/');
-      if (!isSameOriginFridgeUrl(url)) return;
-      for (var start = 0; start < size; start += PREFETCH_BLOCK_BYTES) {
-        var length = Math.min(PREFETCH_BLOCK_BYTES, size - start);
-        blocks.push({
-          url: url,
-          sha256: String(file.sha256),
-          start: start,
-          length: length,
-          size: size,
-          key: 'https://bo1-range-cache.local/' + encodeURIComponent(String(file.sha256)) + '/' + start + '-' + length,
-        });
-      }
+      }));
     });
-    return blocks;
+  }
+
+  // Bot Warfare is many small files (scripts, bot names, waypoints), which would each cost the engine a round trip.
+  function prefetchModBlocks(gameUrl, manifestFiles) {
+    return manifestFiles.filter(function(entry) {
+      return String((entry && entry.path) || '').toLowerCase().indexOf('mods/bot_warfare/') === 0;
+    }).flatMap(function(file) { return fileBlocks(gameUrl, file); });
   }
 
   // True when the block is in the cache afterwards. A failed cache write throws, which ends the prefetch.
@@ -1792,6 +1921,7 @@
       var map = resolvedMap();
       var blocks = prefetchBlocks(gameUrl, manifests[0], ['default_mp.xex', 'code_post_gfx_mp.ff', 'common_mp.ff', 'ui_mp.ff'])
         .concat(prefetchBlocks(updateUrl, manifests[1], ['patch_mp.ff', 'dlc1_ui_mp.ff', 'dlc2_ui_mp.ff']))
+        .concat(prefetchModBlocks(gameUrl, manifests[0]))
         .concat(prefetchBlocks(gameUrl, manifests[0], [map + '_load.ff', map + '.ff']));
       var toMb = function(block) { return block.length / 1048576; };
       var hits = await Promise.all(blocks.map(function(block) { return cache.match(block.key).then(Boolean); }));
