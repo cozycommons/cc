@@ -6,6 +6,7 @@ Runs on the VPS as root. Python standard library only. Setup: docs/scale-to-zero
   serve          answer visitors of sleeping stacks; started by cozy-hibernate.socket, exits when unused
   idle-check     stop every stack that has been idle long enough; run by cozy-hibernate-idle.timer
   wake NAME      start a stack and wait until it answers
+  hold NAME -- COMMAND   wake a stack and keep it awake while a job such as a backup runs
   sleep NAME     stop a stack now, idle or not
   status         print the state of every stack as JSON
 
@@ -29,9 +30,12 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import quote
 
 CONFIG_DIR = Path(os.environ.get("COZY_HIBERNATE_CONFIG", "/etc/cozy-hibernate"))
-RUN_DIR = Path(os.environ.get("COZY_HIBERNATE_RUN", "/run/cozy-hibernate"))
+# Kept across reboots, so that a stop that was cut short can be finished.
+STATE_DIR = Path(os.environ.get("COZY_HIBERNATE_STATE", "/var/lib/cozy-hibernate"))
+DOCKER_SOCKET = "/var/run/docker.sock"
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 HOST_RE = re.compile(r"[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?")
 CONTAINER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -41,8 +45,10 @@ WAKE_PATH = "/.cozy-wake"
 DRAIN_SECONDS = 4.0  # Traefik applies file changes at most every 2 s; also outlasts READY_SECONDS
 READY_SECONDS = 1.0
 STOP_SECONDS = 30
-EXIT_AFTER_IDLE_SECONDS = 60
-MAX_CONNECTIONS = 64
+EXIT_AFTER_IDLE_SECONDS = 15
+MAX_CONNECTIONS = 160  # more wait in the socket's queue
+MAX_PER_STACK = 48
+UPLOAD_SECONDS = 60
 CHUNK = 64 * 1024
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te",
               "trailer", "transfer-encoding", "upgrade"}
@@ -138,30 +144,47 @@ def load_stacks(folder=None):
     return stacks
 
 
+class DockerConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(DOCKER_SOCKET)
+
+
 class Docker:
-    def _run(self, *args, timeout=60):
-        return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
+    """Docker's own API. A docker command per request would need more memory than this whole server."""
+
+    def _call(self, method, path, body=None, timeout=30):
+        connection = DockerConnection("docker", timeout=timeout)
+        try:
+            connection.request(method, path, json.dumps(body) if body is not None else None,
+                               {"Content-Type": "application/json"})
+            reply = connection.getresponse()
+            data = reply.read()
+        except (OSError, http.client.HTTPException) as error:
+            raise HibernateError(f"Docker did not answer {method} {path}: {error!r}") from error
+        finally:
+            connection.close()
+        if reply.status >= 400:
+            raise HibernateError(f"Docker refused {method} {path}: {data[:200].decode(errors='replace').strip()}")
+        return data
 
     def inspect(self, container):
-        result = self._run("inspect", "--type", "container", container)
-        if result.returncode:
-            raise HibernateError(f"cannot inspect {container}: {result.stderr.strip()[:200]}")
-        return json.loads(result.stdout)[0]
+        return json.loads(self._call("GET", f"/containers/{quote(container)}/json"))
 
     def start(self, container):
-        result = self._run("start", container)
-        if result.returncode:
-            raise HibernateError(f"cannot start {container}: {result.stderr.strip()[:200]}")
+        self._call("POST", f"/containers/{quote(container)}/start")
 
     def stop(self, container):
-        result = self._run("stop", "--time", str(STOP_SECONDS), container, timeout=STOP_SECONDS + 30)
-        if result.returncode:
-            raise HibernateError(f"cannot stop {container}: {result.stderr.strip()[:200]}")
+        self._call("POST", f"/containers/{quote(container)}/stop?t={STOP_SECONDS}", timeout=STOP_SECONDS + 30)
 
     def check(self, container, test):
         """Run the container's own health command now instead of waiting for Docker's next interval."""
         command = ["sh", "-c", test[1]] if test[0] == "CMD-SHELL" else test[1:]
-        return self._run("exec", container, *command, timeout=15).returncode == 0
+        job = json.loads(self._call("POST", f"/containers/{quote(container)}/exec",
+                                    {"Cmd": command, "AttachStdout": True, "AttachStderr": True}))["Id"]
+        self._call("POST", f"/exec/{job}/start", {"Detach": False}, timeout=15)
+        return json.loads(self._call("GET", f"/exec/{job}/json"))["ExitCode"] == 0
 
 
 class Controller:
@@ -170,14 +193,18 @@ class Controller:
         self.docker = docker or Docker()
         self.sleep = sleep
         self.clock = clock
+        self.slots = threading.BoundedSemaphore(MAX_PER_STACK)
+        self._guard = threading.Lock()
         self._ready = (None, 0.0)
+        self._proven = None
+        self.unfinished = STATE_DIR / f"{stack.name}.stopping"
 
     @contextlib.contextmanager
     def lock(self, exclusive, wait=True):
         """Shared: requests are being passed on. Exclusive: the stack is starting or stopping."""
-        RUN_DIR.mkdir(parents=True, exist_ok=True)
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
         # Every caller opens its own file, so threads of one process exclude each other too.
-        with open(RUN_DIR / f"{self.stack.name}.lock", "a", encoding="utf-8") as handle:
+        with open(STATE_DIR / f"{self.stack.name}.lock", "a", encoding="utf-8") as handle:
             mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
             try:
                 fcntl.flock(handle, mode if wait else mode | fcntl.LOCK_NB)
@@ -186,13 +213,15 @@ class Controller:
                 return
             yield True
 
-    def address(self):
-        """The running app's address on its network, or None."""
+    def _running(self):
+        """The running app's address on its network and when it started, or (None, None)."""
         state = self.docker.inspect(self.stack.app)
-        if not state["State"]["Running"]:
-            return None
         network = state["NetworkSettings"]["Networks"].get(self.stack.network) or {}
-        return network.get("IPAddress") or None
+        address = network.get("IPAddress") if state["State"]["Running"] else None
+        return (address, state["State"]["StartedAt"]) if address else (None, None)
+
+    def address(self):
+        return self._running()[0]
 
     def health(self, address):
         """The app's health answer, asked directly so that it includes idleSeconds. None if it is not ready."""
@@ -214,25 +243,32 @@ class Controller:
             connection.close()
 
     def ready_address(self):
-        address = self.address()
-        if address and self.health(address) is None:
-            address = None
+        running = self._running()
+        address = running[0]
+        # An app that has answered once since it started stays ready: a busy one may be slow to answer again.
+        if address and running != self._proven:
+            if self.health(address) is None:
+                address = None
+            else:
+                self._proven = running
         self._ready = (address, self.clock() + READY_SECONDS)
         return address
 
     def connect(self):
         """A connection to the ready app, or None. One page asks for many files, so the answer is kept for 1 s."""
-        address, until = self._ready
-        for known in (True, False):
-            if not known:
-                address = self.ready_address()
-            elif self.clock() >= until:
-                continue
-            if address:
-                connection = http.client.HTTPConnection(address, self.stack.port, timeout=90)
-                with contextlib.suppress(OSError):
-                    connection.connect()
-                    return connection
+        for _ in range(2):
+            with self._guard:
+                address, until = self._ready
+                if self.clock() >= until:
+                    address = self.ready_address()
+            if not address:
+                return None
+            connection = http.client.HTTPConnection(address, self.stack.port, timeout=90)
+            try:
+                connection.connect()
+                return connection
+            except OSError:
+                self._proven, self._ready = None, (None, 0.0)
         return None
 
     def docker_healthy(self):
@@ -246,6 +282,7 @@ class Controller:
         began = self.clock()
         deadline = began + self.stack.wake_seconds
         started = []
+        self.unfinished.unlink(missing_ok=True)
         # Until the app is healthy again, its visitors belong here.
         self.stack.write_route(asleep=True)
         try:
@@ -257,10 +294,10 @@ class Controller:
                 if container != self.stack.app:
                     self._wait(lambda c=container, s=state: self._dependency_ready(c, s), deadline, container)
             self._wait(self.ready_address, deadline, self.stack.app)
-        except (HibernateError, subprocess.TimeoutExpired):
+        except HibernateError:
             # Leave nothing half started. A container that was already running is not ours to stop.
             for container in reversed(started):
-                with contextlib.suppress(HibernateError, subprocess.TimeoutExpired):
+                with contextlib.suppress(HibernateError):
                     self.docker.stop(container)
             raise
         log(f"{self.stack.name}: awake after {self.clock() - began:.1f} s")
@@ -268,6 +305,39 @@ class Controller:
     def _dependency_ready(self, container, state):
         test = (state["Config"].get("Healthcheck") or {}).get("Test") or ["NONE"]
         return test[0] == "NONE" or self.docker.check(container, test)
+
+    def ensure_awake(self):
+        """Return once the app is ready, starting it if needed."""
+        deadline = time.monotonic() + self.stack.wake_seconds + STOP_SECONDS
+        while time.monotonic() < deadline:
+            # Polled, because flock lets steady traffic keep a waiting exclusive lock out for ever. A stop that is
+            # under way refuses the shared lock too, so nobody is sent to an app that is about to go away.
+            with self.lock(exclusive=False, wait=False) as held:
+                if held and self.ready_address():
+                    return
+            with self.lock(exclusive=True, wait=False) as held:
+                if held:
+                    self.wake()
+                    return
+            time.sleep(0.1)
+        raise HibernateError("still starting or stopping")
+
+    def hold(self, command):
+        """Run a job while the stack is kept awake."""
+        for _ in range(3):
+            self.ensure_awake()
+            with self.lock(exclusive=False) as held:
+                if held and self.ready_address():
+                    return subprocess.run(command, check=False).returncode
+        raise HibernateError(f"{self.stack.name} did not stay awake")
+
+    def need_health_checks(self):
+        """Without them Traefik would send visitors to an app that is still starting, and the app would start
+        before its database."""
+        for container in self.stack.containers:
+            test = (self.docker.inspect(container)["Config"].get("Healthcheck") or {}).get("Test") or ["NONE"]
+            if test[0] == "NONE":
+                raise HibernateError(f"{container} has no Docker health check, so {self.stack.name} is not stopped")
 
     def _wait(self, ready, deadline, what):
         while not ready():
@@ -303,11 +373,15 @@ class Controller:
             if not held:
                 return "in use"
             if not self.address():
-                # Also the state an operator leaves for maintenance, so touch nothing but the route.
                 self.stack.write_route(asleep=True)
+                if self.unfinished.exists():
+                    self._stop()
+                    return "stopped"
+                # Also the state an operator leaves for maintenance, so touch nothing but the route.
                 return "asleep"
             idle = self.idle_for()
             if idle is not None and idle >= self.stack.idle_seconds:
+                self.need_health_checks()
                 self.stack.write_route(asleep=True)
                 self.sleep(DRAIN_SECONDS)
                 # A player may have arrived while Traefik was switching over.
@@ -320,11 +394,13 @@ class Controller:
 
     def stop_now(self):
         with self.lock(exclusive=True):
+            self.need_health_checks()
             self.stack.write_route(asleep=True)
             self.sleep(DRAIN_SECONDS)
             self._stop()
 
     def _stop(self):
+        self.unfinished.touch()
         for container in reversed(self.stack.containers):
             if not self.docker.inspect(container)["State"]["Running"]:
                 continue
@@ -332,6 +408,7 @@ class Controller:
             code = self.docker.inspect(container)["State"]["ExitCode"]
             if code:
                 log(f"{self.stack.name}: {container} did not stop cleanly, exit code {code}")
+        self.unfinished.unlink(missing_ok=True)
         log(f"{self.stack.name}: stopped")
 
 
@@ -356,7 +433,8 @@ animation:b 1s infinite alternate}}.dot:nth-child(2){{animation-delay:.2s}}.dot:
   for (let n = 0; n < 4; n++) {{
     try {{
       const r = await fetch("{wake_path}", {{method: "POST", headers: {{"X-Cozy-Wake": "1"}}, cache: "no-store"}});
-      if (r.ok) return location.reload();
+      // Without the header the app itself answered, so it is already awake.
+      if (r.ok || (r.status < 500 && !r.headers.get("X-Cozy-Hibernate"))) return location.reload();
     }} catch (e) {{}}
     await new Promise(done => setTimeout(done, 2000));
   }}
@@ -381,6 +459,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Connection", "close")
+        self.send_header("X-Cozy-Hibernate", "1")
         for key, value in headers.items():
             self.send_header(key.replace("_", "-"), value)
         self.end_headers()
@@ -395,15 +474,15 @@ class Handler(BaseHTTPRequestHandler):
         controller = self.server.controllers.get(host)
         if controller is None:
             return self.answer(404, b"not found")
-        if not self.server.slots.acquire(timeout=30):
+        if not controller.slots.acquire(timeout=30):
             return self.unavailable()
         try:
             return self.visit(controller)
-        except (HibernateError, subprocess.TimeoutExpired) as error:
+        except HibernateError as error:
             log(f"{controller.stack.name}: {error}")
             return self.unavailable()
         finally:
-            self.server.slots.release()
+            controller.slots.release()
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = handle_request
 
@@ -466,10 +545,11 @@ class Handler(BaseHTTPRequestHandler):
                     upstream.putheader(key, value)
             upstream.putheader("Connection", "close")
             upstream.endheaders()
+            deadline = time.monotonic() + UPLOAD_SECONDS
             while left:
-                data = self.rfile.read(min(left, CHUNK))
-                if not data:
-                    return None
+                data = self.rfile.read1(min(left, CHUNK))
+                if not data or time.monotonic() > deadline:
+                    return None  # the visitor left, or sends too slowly to keep the stack awake for
                 upstream.send(data)
                 left -= len(data)
             reply = upstream.getresponse()
@@ -511,7 +591,6 @@ class WakeServer(ThreadingHTTPServer):
             controller = make(stack)
             for host in stack.hosts:
                 self.controllers[host] = controller
-        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.open = 0
         self.last_used = time.monotonic()
         self.settling = set()
@@ -521,7 +600,12 @@ class WakeServer(ThreadingHTTPServer):
         # Counted before the thread exists, so the exit below cannot overlook a new visitor.
         with self.guard:
             self.open += 1
-        super().process_request(request, client_address)
+        try:
+            super().process_request(request, client_address)
+        except RuntimeError:  # no thread could be started
+            with self.guard:
+                self.open -= 1
+            raise
 
     def process_request_thread(self, request, client_address):
         try:
@@ -532,21 +616,7 @@ class WakeServer(ThreadingHTTPServer):
                 self.last_used = time.monotonic()
 
     def start(self, controller):
-        """Return once the app is ready, starting it if needed."""
-        deadline = time.monotonic() + controller.stack.wake_seconds + STOP_SECONDS
-        while time.monotonic() < deadline:
-            # Polled, because flock lets steady traffic keep a waiting exclusive lock out for ever. A stop that is
-            # under way refuses the shared lock too, so nobody is sent to an app that is about to go away.
-            with controller.lock(exclusive=False, wait=False) as held:
-                if held and controller.ready_address():
-                    return
-            with controller.lock(exclusive=True, wait=False) as held:
-                if held:
-                    controller.wake()
-                    break
-            time.sleep(0.1)
-        else:
-            raise HibernateError("still starting or stopping")
+        controller.ensure_awake()
         self.settle(controller)
 
     def settle(self, controller):
@@ -562,7 +632,7 @@ class WakeServer(ThreadingHTTPServer):
                     if controller.settle_route():
                         return
                     time.sleep(0.5)
-            except (HibernateError, OSError, subprocess.TimeoutExpired) as error:
+            except (HibernateError, OSError) as error:
                 log(f"{controller.stack.name}: {error}")  # idle-check tries again
             finally:
                 with self.guard:
@@ -576,16 +646,14 @@ class WakeServer(ThreadingHTTPServer):
             return not self.open and not self.settling and time.monotonic() - self.last_used >= seconds
 
     def serve_until_unused(self, seconds):
-        # systemd keeps listening after this process exits, so a visitor in that moment starts it again.
-        threading.Thread(target=self._exit_when_unused, args=(seconds,), daemon=True).start()
-        self.serve_forever(poll_interval=0.5)
-        while not self.unused(0):
-            time.sleep(0.05)
-
-    def _exit_when_unused(self, seconds):
+        # Checked between visitors on the thread that accepts them, so it never stops accepting while one is being
+        # served. systemd keeps listening after this process exits, so the next visitor starts it again.
+        self.timeout = min(0.5, seconds)
         while not self.unused(seconds):
-            time.sleep(min(1, seconds))
-        self.shutdown()
+            if self.open >= MAX_CONNECTIONS:
+                time.sleep(0.05)
+            else:
+                self.handle_request()
 
 
 def systemd_socket():
@@ -603,7 +671,7 @@ def idle_check(stacks, make=Controller):
             result = make(stack).stop_if_idle()
             if result == "not reporting idleSeconds":
                 log(f"{stack.name}: {result}, so it stays awake")
-        except (HibernateError, OSError, subprocess.TimeoutExpired) as error:
+        except (HibernateError, OSError) as error:
             log(f"{stack.name}: {error}")
             failed = True
     return 1 if failed else 0
@@ -623,19 +691,27 @@ def status(stacks):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Stop idle Docker stacks and wake them on the next visit.")
-    parser.add_argument("command", choices=["serve", "idle-check", "wake", "sleep", "status"])
+    parser.add_argument("command", choices=["serve", "idle-check", "wake", "hold", "sleep", "status"])
     parser.add_argument("name", nargs="?")
+    parser.add_argument("job", nargs=argparse.REMAINDER, help="for hold: -- COMMAND")
     args = parser.parse_args(argv)
     stacks = load_stacks()
-    if args.command in ("wake", "sleep"):
+    if args.command in ("wake", "hold", "sleep"):
         if args.name not in stacks:
             parser.error(f"unknown stack, choose from: {', '.join(stacks) or 'none configured'}")
         controller = Controller(stacks[args.name])
         if args.command == "sleep":
             controller.stop_now()
-        else:
-            with controller.lock(exclusive=True):
-                controller.wake()
+            return 0
+        if args.command == "hold":
+            job = args.job[1:] if args.job[:1] == ["--"] else args.job
+            if not job:
+                parser.error("hold needs a command")
+            return controller.hold(job)
+        controller.ensure_awake()
+        deadline = time.monotonic() + controller.stack.wake_seconds
+        while not controller.settle_route() and time.monotonic() < deadline:
+            time.sleep(0.5)
         return 0
     if args.command == "idle-check":
         return idle_check(stacks)

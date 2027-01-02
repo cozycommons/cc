@@ -73,14 +73,17 @@ class FakeDocker:
         self.exit_codes = {}
         self.broken = set()
         self.db_checks_needed = 2
+        self.starts = 0
+        self.test = ["CMD-SHELL", "ready"]
 
     def inspect(self, name):
         if name not in self.running:
             raise hib.HibernateError("no such container")
-        state = {"Running": self.running[name], "ExitCode": self.exit_codes.get(name, 0)}
+        state = {"Running": self.running[name], "ExitCode": self.exit_codes.get(name, 0),
+                 "StartedAt": str(self.starts)}
         if name == "web":
             state["Health"] = {"Status": "healthy" if self.healthy else "starting"}
-        return {"State": state, "Config": {"Healthcheck": {"Test": ["CMD-SHELL", "ready"]}},
+        return {"State": state, "Config": {"Healthcheck": {"Test": self.test}},
                 "NetworkSettings": {"Networks": {"proxy": {"IPAddress": "127.0.0.1"}}}}
 
     def start(self, name):
@@ -88,6 +91,7 @@ class FakeDocker:
         if name in self.broken:
             return
         self.running[name] = True
+        self.starts += 1
         if name == "web":
             if not self.running["db"] or self.db_checks_needed:
                 raise AssertionError("the app was started before its database was ready")
@@ -124,7 +128,7 @@ class HibernateTests(unittest.TestCase):
             "wake_url": "http://192.0.2.1:18090", "open_paths": ["/avatar/"], "wake_seconds": 5,
         }
         self.stack = hib.Stack("game", self.config)
-        for patcher in (patch.object(hib, "RUN_DIR", self.root / "run"), patch.object(hib, "DRAIN_SECONDS", 0),
+        for patcher in (patch.object(hib, "STATE_DIR", self.root / "state"), patch.object(hib, "DRAIN_SECONDS", 0),
                         contextlib.redirect_stderr(io.StringIO())):
             patcher.__enter__()
             self.addCleanup(patcher.__exit__, None, None, None)
@@ -298,6 +302,49 @@ class HibernateTests(unittest.TestCase):
         self.assertEqual(answers, [204])
         self.assertEqual(self.docker.calls, ["stop web", "stop db", "start db", "start web"])
 
+    def test_a_stop_that_was_cut_short_is_finished_later(self):
+        self.docker.all_up()
+        with patch.object(self.docker, "stop", side_effect=[self.docker.stop("web"), hib.HibernateError("busy")]):
+            self.docker.running["web"] = True
+            with self.assertRaises(hib.HibernateError):
+                self.make().stop_now()
+        self.docker.running["web"] = False
+        self.assertEqual(self.make().stop_if_idle(), "stopped")
+        self.assertFalse(self.docker.running["db"])
+
+    def test_a_database_left_on_by_an_operator_is_not_touched(self):
+        self.docker.running["db"] = True
+        self.assertEqual(self.make().stop_if_idle(), "asleep")
+        self.assertTrue(self.docker.running["db"])
+
+    def test_a_stack_without_health_checks_is_never_stopped(self):
+        self.docker.all_up()
+        self.docker.test = ["NONE"]
+        with self.assertRaisesRegex(hib.HibernateError, "no Docker health check"):
+            self.make().stop_if_idle()
+        self.assertEqual(self.docker.calls, [])
+        self.assertFalse(self.stack.route_is_asleep())
+
+    def test_a_job_keeps_it_awake_until_it_ends(self):
+        controller = self.make()
+
+        def job(command, check):
+            self.assertEqual(self.make().stop_if_idle(), "in use")
+            return type("Done", (), {"returncode": 3})
+
+        with patch.object(hib.subprocess, "run", side_effect=job):
+            self.assertEqual(controller.hold(["backup"]), 3)
+        self.assertEqual(self.make().stop_if_idle(), "stopped")
+
+    def test_a_busy_app_is_not_taken_for_a_sleeping_one(self):
+        self.docker.all_up()
+        controller = self.make()
+        self.assertTrue(controller.ready_address())
+        with patch.object(controller, "health", return_value=None):
+            self.assertTrue(controller.ready_address())
+            self.docker.starts += 1  # a restarted app has to prove itself again
+            self.assertIsNone(controller.ready_address())
+
     def test_an_unclean_stop_is_reported(self):
         self.docker.all_up()
         self.docker.exit_codes["web"] = 137
@@ -329,6 +376,12 @@ class HibernateTests(unittest.TestCase):
         thread.start()
         thread.join(5)
         self.assertFalse(thread.is_alive())
+
+    def test_a_thread_that_cannot_start_does_not_keep_the_server_running(self):
+        with patch.object(hib.ThreadingHTTPServer, "process_request", side_effect=RuntimeError), \
+                self.assertRaises(RuntimeError):
+            self.server.process_request(None, None)
+        self.assertTrue(self.server.unused(0))
 
     def test_bad_settings_are_skipped_and_the_rest_still_load(self):
         bad = {"no-hosts": {"hosts": []}, "odd-key": {"typo": 1}, "bad-host": {"hosts": ["a`) || Host(`b"]},

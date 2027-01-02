@@ -10,7 +10,7 @@ background jobs that must run on time, or open WebSockets should stay on.
 2. After `idle_seconds` the hostname is routed to the wake server, 4 seconds pass so that open requests can finish, the
    app is asked once more, and then the app and its database stop, in that order.
 3. The next visit starts `cozy-hibernate.socket`'s server. It starts the database, runs its health command, starts the
-   app and waits for its health path. It exits again after 60 unused seconds, so it costs nothing while all is quiet.
+   app and waits for its health path. It exits again after 15 unused seconds, so it costs nothing while all is quiet.
 
 | Visitor while asleep | Gets |
 | --- | --- |
@@ -24,12 +24,15 @@ Docker provider, which drops it while the container is stopped.
 
 ## What the app must do
 
+- The app and every container it needs have a Docker health check. Without one the stack is never stopped. Official
+  database images do not include one.
 - `GET` on the health path returns `200` only when saves are loaded and missed events are caught up.
 - Asked without `X-Forwarded-For`, it also returns `idleSeconds`: whole seconds since the last signed-in player's
   request, or since start. Health checks and bots do not count. `"busy": true` prevents a stop. Without `idleSeconds`
   the stack is never stopped. Leave both out when `X-Forwarded-For` is present.
 - On `SIGTERM` it finishes open requests, saves and exits `0` within 20 seconds. Python as the main process ignores
-  `SIGTERM` unless it installs a handler.
+  `SIGTERM` unless it installs a handler. Do not wait for idle keep-alive connections: Traefik holds them open, and
+  Docker then kills the app after 30 seconds.
 - Sessions and everything a player can see survive a restart.
 - Timed events are computed from the clock on start, not only by timers that run while the app is up.
 
@@ -79,7 +82,8 @@ systemctl enable --now cozy-hibernate-idle.timer
 ```
 
 Keep `restart: unless-stopped`: a stopped stack stays stopped across a reboot and a running one comes back. Jobs that
-need the database, such as backups, must run `cozy-hibernate wake <name>` first.
+need the database, such as backups, must run as `cozy-hibernate hold <name> -- <command>`, which wakes the stack and
+keeps it from being stopped until the command ends.
 
 **Undo one stack:** `cozy-hibernate wake <name>`, then delete its JSON and its route file. **Undo everything:** wake all
 stacks, disable the socket and the timer, and delete the route files.
@@ -98,7 +102,8 @@ Same for every candidate:
 Must pass, or the candidate is out:
 
 - [ ] The project's own tests pass
-- [ ] Every stop exits `0`, including one in the middle of the load
+- [ ] Every stop exits `0`, including one in the middle of the load with an idle connection open
+- [ ] No container crashes or restarts on its own, and each stops within 20 seconds
 - [ ] Health reports `idleSeconds` as described above
 - [ ] The same cookie and an open client work after a stop and start, and saves are unchanged
 - [ ] Away for 10 minutes, 12 hours and 7 days gives the same game state as staying up that long
@@ -127,9 +132,12 @@ Traefik 3.6, PostgreSQL 16 and a small Python app on a 4-core Linux VM, 2027-01-
 
 | | Result |
 | --- | --- |
-| Cold wake through the proxy, database included | 0.8 to 1.6 s over 5 runs |
-| 12 players sending 6,825 writes across 4 forced stops | all `200`, each saved exactly once, slowest 6.0 s |
+| Cold wake through the proxy, database included | 0.8 to 1.6 s over 5 runs; 1.3 to 2.2 s with an empty disk cache |
+| 12 players sending 8,138 writes across 4 forced stops | all `200`, each saved exactly once, slowest 6.1 s |
 | 12-second request while a stop was asked for | finished normally |
+| Wake server | 13 MiB at its highest, 0 when unused |
+| Idle check killed during a stop, app killed, Docker restarted | the next visit works |
+| Wake server killed while starting a stack | the waiting request gets one `502`, the next one works |
 | Stopped by the timer | both containers exit `0`, no database recovery on the next start |
 
 A real app adds its own start time to the cold wake. The slowest request is a player who arrives just as a stop begins.

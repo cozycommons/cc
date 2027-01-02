@@ -12,5 +12,4 @@ CapabilityBoundingSet=CAP_DAC_OVERRIDE
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-RuntimeDirectory=cozy-hibernate
-RuntimeDirectoryPreserve=yes
+StateDirectory=cozy-hibernate

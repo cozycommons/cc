@@ -13,7 +13,9 @@ import contextlib
 import http.client
 import importlib.util
 import json
+import os
 from pathlib import Path
+import signal
 import statistics
 import subprocess
 import sys
@@ -25,6 +27,7 @@ hibernate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hibernate)
 
 MIB = 1024 * 1024
+STOP_LIMIT = 20
 ROWS = (
     ("RAM + swap after load, MiB", "settled"), ("RAM + swap during load, highest, MiB", "loaded"),
     ("RAM + swap after start, MiB", "fresh"), ("RAM + swap asleep, MiB", "asleep"),
@@ -37,7 +40,8 @@ def sample(folder):
     """Memory of one container's cgroup. Disk cache that the kernel can drop at once is reported, not counted."""
     stat = dict(line.split() for line in (folder / "memory.stat").read_text().splitlines())
     ram = int((folder / "memory.current").read_text()) - int(stat["inactive_file"])
-    swap = int((folder / "memory.swap.current").read_text())
+    swap_file = folder / "memory.swap.current"  # missing on a host without swap
+    swap = int(swap_file.read_text()) if swap_file.exists() else 0
     return {"ram": ram / MIB, "swap": swap / MIB, "total": (ram + swap) / MIB,
             "anon": int(stat["anon"]) / MIB, "disk_cache": int(stat["file"]) / MIB}
 
@@ -47,32 +51,45 @@ class Judge:
         self.stack = stack
         self.controller = hibernate.Controller(stack)
         self.failures = []
+        self.started = {}
+        self.folders = {}
 
     def expect(self, ok, what):
         print(f"{'ok  ' if ok else 'FAIL'} {what}", flush=True)
         if not ok:
             self.failures.append(what)
 
-    def folder(self, container):
-        state = self.controller.docker.inspect(container)["State"]
-        if not state["Running"]:
-            return None
-        group = Path(f"/proc/{state['Pid']}/cgroup").read_text().strip().split("::")[-1]
-        return Path("/sys/fs/cgroup") / group.lstrip("/")
+    def identity(self, container):
+        """Changes when a container crashes, even if Docker starts it again at once."""
+        data = self.controller.docker.inspect(container)
+        state = data["State"]
+        return state["Running"] and (data["Id"], state["StartedAt"], data["RestartCount"])
+
+    def still_running(self, when):
+        for container, identity in self.started.items():
+            if self.identity(container) != identity:
+                self.expect(False, f"{container} keeps running {when}")
 
     def memory(self):
-        folders = {name: self.folder(name) for name in self.stack.containers}
-        parts = {name: sample(folder) for name, folder in folders.items() if folder}
+        parts = {}
+        for container, folder in self.folders.items():
+            # A container that is gone is reported by still_running.
+            with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                parts[container] = sample(folder)
         return {"total": sum(part["total"] for part in parts.values()), "containers": parts}
 
     def stop(self):
+        self.still_running("until it is stopped")
         for container in reversed(self.stack.containers):
-            if self.folder(container) is None:
-                continue
+            if container not in self.started and not self.identity(container):
+                continue  # stopped before this run, so its exit code says nothing about this candidate
+            began = time.monotonic()
             self.controller.docker.stop(container)
+            seconds = time.monotonic() - began
             state = self.controller.docker.inspect(container)["State"]
-            if state["ExitCode"] or state["OOMKilled"]:
-                self.expect(False, f"{container} stops cleanly (exit code {state['ExitCode']})")
+            if state["ExitCode"] or state["OOMKilled"] or seconds > STOP_LIMIT:
+                self.expect(False, f"{container} stops cleanly (exit code {state['ExitCode']}, {seconds:.0f} s)")
+        self.started, self.folders = {}, {}
 
     def wake(self, empty_cache=False):
         self.stop()
@@ -81,7 +98,14 @@ class Judge:
             Path("/proc/sys/vm/drop_caches").write_text("3")
         began = time.monotonic()
         self.controller.wake()
-        return time.monotonic() - began
+        seconds = time.monotonic() - began
+        for container in self.stack.containers:
+            self.started[container] = self.identity(container)
+            pid = self.controller.docker.inspect(container)["State"]["Pid"]
+            groups = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+            group = next(line[3:] for line in groups if line.startswith("0::"))
+            self.folders[container] = Path("/sys/fs/cgroup") / group.lstrip("/")
+        return seconds
 
     def contract(self):
         idle = self.controller.idle_for()
@@ -94,18 +118,39 @@ class Judge:
             connection.request("GET", self.stack.health_path,
                                headers={"Host": self.stack.hosts[0], "X-Forwarded-For": "192.0.2.1"})
             reply = connection.getresponse()
-            self.expect(reply.status == 200 and b"idleSeconds" not in reply.read(),
-                        "visitors from outside do not see idleSeconds")
+            body = reply.read()
+            self.expect(reply.status == 200 and b"idleSeconds" not in body and b"busy" not in body,
+                        "visitors from outside do not see idleSeconds or busy")
 
     def load(self, command):
         highest = self.memory()
+        began = time.monotonic()
         with subprocess.Popen(command, shell=True) as process:
             while process.poll() is None:
                 now = self.memory()
                 highest = max(highest, now, key=lambda memory: memory["total"])
-                time.sleep(0.25)
+                time.sleep(0.1)
+        idle = self.controller.idle_for()
         self.expect(process.returncode == 0, "the load script succeeds")
+        self.expect(idle is not None and idle < time.monotonic() - began, "players reset idleSeconds")
+        self.still_running("during the load")
         return highest
+
+    def stop_during_load(self, command):
+        """The load is expected to fail here. What matters is a clean stop and what survives it."""
+        with subprocess.Popen(command, shell=True, stderr=subprocess.DEVNULL, start_new_session=True) as process:
+            time.sleep(1)
+            self.expect(process.poll() is None, "the load is long enough to be stopped halfway")
+            # Traefik keeps finished connections open for reuse. An app that waits for them is killed by Docker.
+            idle = http.client.HTTPConnection(self.controller.address(), self.stack.port, timeout=5)
+            with contextlib.closing(idle):
+                idle.request("GET", self.stack.health_path, headers={"Host": self.stack.hosts[0]})
+                idle.getresponse().read()
+                self.stop()
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
 
     def run(self, load, checks, wakes, settle):
         uncached = self.wake(empty_cache=True)
@@ -116,19 +161,15 @@ class Judge:
         memory["loaded"] = self.load(load)
         time.sleep(settle)
         memory["settled"] = self.memory()
-        # Stop in the middle of the load, whose failure is expected here. Then check what survived the restart.
-        with subprocess.Popen(load, shell=True, stderr=subprocess.DEVNULL) as process:
-            time.sleep(1)
-            self.stop()
-            process.wait()
+        self.still_running("after the load")
+        self.stop_during_load(load)
         self.wake()
         for name, command in checks:
             self.expect(subprocess.run(command, shell=True, check=False).returncode == 0, name)
         self.stop()
+        running = [name for name in self.stack.containers if self.identity(name)]
         memory["asleep"] = self.memory()
-        self.expect(not memory["asleep"]["containers"], "asleep means no container is running")
-        if not self.failures:
-            print("ok   every stop was clean")
+        self.expect(not running, "asleep means no container is running")
         return {**{key: round(value["total"], 1) for key, value in memory.items()},
                 "wake_median": round(statistics.median(times), 2), "wake_max": round(max(times), 2),
                 "wake_uncached": round(uncached, 2), "wakes": [round(value, 2) for value in times],
