@@ -141,6 +141,26 @@ describe('KidsArcade', () => {
     }
   });
 
+  it.each([['a short shelf', 0], ['the train and the world', 20]])('marks only the new games, on %s', async (_name, others) => {
+    const [, restore] = withLongShelf(others);
+    const fresh = ['element-sandbox', 'color-pour', 'hill-bike', 'giant-garden'];
+    shared.bundle.games.push(...[...fresh, 'choo-choo'].map((id) => ({id, title: id, kind: 'web_bundle', group: 'Kids'})));
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await screen.findAllByRole('button', {name: 'Play color-pour'});
+      const buttons = screen.getAllByRole('button', {name: /^Play /});
+      const marked = buttons.filter((button) => button.querySelector('.kids-new'));
+      expect([...new Set(marked.map((button) => button.getAttribute('aria-label')))].sort()).toEqual(fresh.map((id) => `Play ${id}`).sort());
+      expect(marked).toEqual(buttons.filter((button) => fresh.includes(button.getAttribute('aria-label').slice(5))));
+      for (const button of marked) {
+        expect(button).toHaveAttribute('aria-description', 'New');
+        expect(button.querySelector('.kids-new')).toHaveTextContent('NEW');
+      }
+    } finally {
+      restore();
+    }
+  });
+
   it('travels down from the train or a pull, and back up', async () => {
     const [, restore] = withLongShelf(20);
     const trips = [];

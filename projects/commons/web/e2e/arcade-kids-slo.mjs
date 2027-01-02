@@ -163,6 +163,8 @@ const listen = (handler) => new Promise((resolve) => {
 async function openChrome() {
   const profile = await mkdtemp(join(tmpdir(), 'arcade-kids-slo-'));
   const chrome = spawn(CHROME, [
+    // Arcade reports nothing from a browser that says it is automated, and this run checks those reports.
+    '--disable-blink-features=AutomationControlled',
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--mute-audio', '--disable-extensions', '--disable-background-networking',
     '--disable-component-update', '--disable-gpu', '--disable-background-timer-throttling',

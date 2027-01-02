@@ -3,15 +3,19 @@ const FRIENDS_KEY = 'arcade.kids.friends.v1';
 const FAVOURITES = 4;
 const NEW_TODAY = 3;
 const STARTERS = ['choo-choo', 'gobble-town', 'animal-band', 'giant-garden'];
-const ORDER = ['choo-choo', 'gobble-town', 'animal-band', 'giant-garden', 'pin-rescue', 'big-dig', 'marble-run', 'orchard-drop', 'animal-walk', 'rocket-ride'];
+const ORDER = ['choo-choo', 'gobble-town', 'animal-band', 'giant-garden', 'color-pour', 'hill-bike', 'element-sandbox', 'pin-rescue', 'big-dig', 'marble-run', 'orchard-drop', 'animal-walk', 'rocket-ride'];
 
 // Fewer, deeper games: these stay published and keep a child's progress, but leave the shelf.
 const RESTING = new Set([
-  'balloon-parade', 'brush-brush', 'bubble-meadow', 'bus-ride', 'cake-party', 'car-wash', 'color-pour', 'duckling-dash',
-  'fire-truck', 'fish-stack', 'fluff-salon', 'hill-bike', 'pebble-swap', 'river-ferry', 'snow-friends', 'splash-pond',
+  'balloon-parade', 'brush-brush', 'bubble-meadow', 'bus-ride', 'cake-party', 'car-wash', 'duckling-dash',
+  'fire-truck', 'fish-stack', 'fluff-salon', 'pebble-swap', 'river-ferry', 'snow-friends', 'splash-pond',
   'squish-slice', 'toy-claw', 'wash-day', 'woodblock-shapes',
 ]);
 const TINY = new Set(['peekaboo-meadow', 'bath-time', 'snack-time', 'bedtime']);
+// New or made over. Take a game out once it is no longer news.
+export const NEW_GAMES = new Set(['element-sandbox', 'color-pour', 'hill-bike', 'giant-garden']);
+
+export const isNewGame = (id) => NEW_GAMES.has(id);
 
 export function onShelf({id}, preset) {
   return !RESTING.has(id) && (preset === 'toddler' || !TINY.has(id));

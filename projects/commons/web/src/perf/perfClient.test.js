@@ -259,6 +259,18 @@ it('still sends the first copy to the API, with only what the API knows', () => 
   expect(JSON.parse(body)).not.toHaveProperty('error');
 });
 
+it.each([[true, 0], [false, 1], [undefined, 1]])('with navigator.webdriver %s, a load and a play failure are each sent %i times', async (webdriver, times) => {
+  vi.stubGlobal('navigator', {userAgent: '', onLine: true, webdriver});
+  postLoadReport({api: API, token: 'secret', report: report()});
+  expect(calls(`${API}/arcade/telemetry/load`)).toHaveLength(times);
+  const reporter = make();
+  reporter.loadReport({api: API, report: report()});
+  reporter.playIncident({api: API, report: {trace: TRACE, game: 'bath-time', error_class: 'gpu'}});
+  await settle();
+  expect(events()).toHaveLength(times * 2);
+  expect(outbox()).toEqual([]);
+});
+
 it('makes a launch id without randomUUID', () => {
   vi.stubGlobal('crypto', {getRandomValues: (bytes) => bytes.fill(255)});
   expect(makeLaunchId()).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff');

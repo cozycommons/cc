@@ -34,6 +34,9 @@ export function graphicsCard(detect = detectWebGlRenderer) {
   return card || undefined;
 }
 
+// Agents and test browsers say that they are automated. How a game runs there says nothing about how it runs for players.
+export const isAutomated = () => typeof navigator !== 'undefined' && navigator.webdriver === true;
+
 export function createPerfReports({ game, token = '', url = REPORTS, request = (...args) => fetch(...args) }) {
   let id = crypto.randomUUID();
   let last = '';
@@ -46,7 +49,7 @@ export function createPerfReports({ game, token = '', url = REPORTS, request = (
     },
     // Resolves to whether the server took it. Say why it was sent: the `match` ended, or the page was `closed` or hidden.
     async send({ moments = [], errors = [], ...facts }, ended = 'match') {
-      if (!token) return false;
+      if (!token || isAutomated()) return false;
       let kept = MOMENTS;
       let body;
       do {

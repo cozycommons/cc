@@ -18,7 +18,8 @@ export async function openChrome(path) {
   if (!path || !existsSync(path)) throw new CliError('INCONCLUSIVE', 'Chrome was not found.', {hint: 'Pass --chrome or set CHROME_PATH.'});
   const profile = await mkdtemp(join(tmpdir(), 'cozy-perf-chrome-'));
   const chrome = spawn(path, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    // Arcade makes no load report in a browser that says it is automated, and the live run reads them (live.mjs).
+    '--headless=new', '--disable-blink-features=AutomationControlled', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--mute-audio', '--disable-extensions', '--disable-background-networking',
     '--disable-component-update', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank',

@@ -20,6 +20,7 @@ import {onShelf} from './kidsTrain.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
+import {isAutomated} from '../perf/automated.js';
 import {sender} from '../perf/perfClient.js';
 import {IncidentQR} from '../perf/IncidentStamp.jsx';
 import {createTrail, faultOf, forensicsOf, scrub} from '../perf/forensics.js';
@@ -1480,7 +1481,7 @@ function KidsArcade({session}) {
     return () => clearTimeout(timer);
   }, [reopening]);
   const reportRetry = useCallback((record) => {
-    if (!record?.photoCode) return;
+    if (!record?.photoCode || isAutomated()) return;
     sender.emit({trace: record.trace, game: record.game, surface: 'kids', stage: decodePhotoCode(record.photoCode).stage, status: 'retry'});
   }, []);
   const retryLaunch = useCallback(() => {

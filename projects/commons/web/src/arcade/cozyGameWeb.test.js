@@ -738,6 +738,23 @@ it('sends a match one trimmed performance report, and a later one in its place',
   expect(third.url).not.toBe(first.url);
 });
 
+it.each([[true, 0], [false, 1], [undefined, 1]])('with navigator.webdriver %s, sends %i performance reports', async (webdriver, times) => {
+  vi.stubGlobal('navigator', { userAgent: '', webdriver });
+  try {
+    const { sent, reports: perf } = reports();
+    expect(await perf.send({ summary: { frames: 10 } }, 'closed')).toBe(times === 1);
+    expect(sent).toHaveLength(times);
+    const watched = monitored();
+    watched.check?.();
+    watched.play(30);
+    watched.page.dispatchEvent(new Event('pagehide'));
+    expect(watched.sent).toHaveLength(times);
+    watched.stop?.();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('names the graphics card in letters the server takes', () => {
   expect(graphicsCard(() => '')).toBe(undefined); // Asked again next time.
   expect(graphicsCard(() => 'ANGLE (NVIDIA, NVIDIA GeForce RTX™ 4090 Direct3D11)')).toBe('ANGLE (NVIDIA, NVIDIA GeForce RTX  4090 Direct3D11)');
