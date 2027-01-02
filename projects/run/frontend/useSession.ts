@@ -10,6 +10,21 @@ export type Phase = "off" | "ready" | "marks" | "set" | "go" | "rest" | "paused"
 const WALK = 15; // seconds to reach the line before the first start
 const LINE_CALL = 10; // seconds of rest left when the runner is called back to the line
 
+export function useAwake(running: boolean) {
+  useEffect(() => {
+    if (!running) return undefined;
+    let lock: WakeLockSentinel | undefined;
+    let over = false;
+    const hold = () => {
+      if (document.hidden) return;
+      navigator.wakeLock?.request("screen").then((held) => { if (over) void held.release(); else lock = held; }).catch(() => undefined);
+    };
+    hold(); // The phone drops the lock when the page is hidden, so ask again on return.
+    document.addEventListener("visibilitychange", hold);
+    return () => { over = true; document.removeEventListener("visibilitychange", hold); void lock?.release(); };
+  }, [running]);
+}
+
 export function useSession(bestFor: (distance: number) => number | undefined) {
   const [plan, setPlan] = useState<Plan>();
   const [phase, setPhase] = useState<Phase>("off");
@@ -30,7 +45,8 @@ export function useSession(bestFor: (distance: number) => number | undefined) {
     });
   };
 
-  const begin = async (next: Plan) => {
+  // `settle` is the pause after a warm-up, in seconds.
+  const begin = async (next: Plan, settle = 0) => {
     const mine = ++attempt.current;
     setProblem("");
     const heard = await unlockSound();
@@ -39,7 +55,11 @@ export function useSession(bestFor: (distance: number) => number | undefined) {
     id.current = { session: crypto.randomUUID(), started: new Date().toISOString(), next: 1 };
     setPlan(next);
     setReps([]);
-    start(WALK);
+    setBeaten(false);
+    if (!settle) { start(WALK); return; }
+    sound.say("Warm-up done. Keep moving gently.");
+    setRestUntil(Date.now() + settle * 1000);
+    setPhase("rest");
   };
 
   const finish = () => {
@@ -95,18 +115,7 @@ export function useSession(bestFor: (distance: number) => number | undefined) {
     return () => document.removeEventListener("visibilitychange", hide);
   }, [phase]);
 
-  useEffect(() => {
-    if (!running) return undefined;
-    let lock: WakeLockSentinel | undefined;
-    let over = false;
-    const hold = () => {
-      if (document.hidden) return;
-      navigator.wakeLock?.request("screen").then((held) => { if (over) void held.release(); else lock = held; }).catch(() => undefined);
-    };
-    hold(); // The phone drops the lock when the page is hidden, so ask again on return.
-    document.addEventListener("visibilitychange", hold);
-    return () => { over = true; document.removeEventListener("visibilitychange", hold); void lock?.release(); };
-  }, [running]);
+  useAwake(running);
   useEffect(() => () => { attempt.current++; cancel.current?.(); }, []);
 
   return {

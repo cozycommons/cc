@@ -18,6 +18,14 @@ h2 { font-size: 24px; margin-top: 8px; }
 .pk-canvas { display: block; width: 100%; aspect-ratio: 120 / 92; image-rendering: pixelated; }
 .count { font-size: 96px; line-height: 1; font-variant-numeric: tabular-nums; }
 .sub { color: var(--soft); text-wrap: balance; }
+.note { padding: 8px 12px 10px; margin: 3px; background: #fff; box-shadow: var(--box); font-size: 24px; text-wrap: pretty; }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tick { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.tick input { width: 24px; height: 24px; margin: 0; accent-color: var(--grass-edge); }
+details { color: var(--soft); }
+summary { min-height: 44px; align-content: center; cursor: pointer; }
+details p { padding: 4px 0; }
+a { color: #23679a; }
 .sub:empty, .problem:empty { display: none; }
 .problem, .is-best { color: var(--hot); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

@@ -6,6 +6,9 @@ import { PixelCanvas } from "../../commons/web/src/chefs/PixelStage.jsx";
 import { drawRace } from "../../commons/web/src/sprint/trackScene.js";
 import type { Rep } from "../src/app.ts";
 import { DISTANCES, type Distance, type Goal, MAX_REPS, MAX_REST, REST_STEP, clock, planFor, seconds } from "../src/sprints.ts";
+import { type Body, type Step, settleFor } from "../src/warmup.ts";
+import { Tiles } from "./Tiles.tsx";
+import { type View, Warmup } from "./Warmup.tsx";
 import { api, flush, open, waiting, withWaiting } from "./store.ts";
 import { type Phase, type Plan, useSession } from "./useSession.ts";
 import "./style.css";
@@ -26,20 +29,6 @@ function useNow(run: boolean) {
     const timer = setInterval(() => tick((n) => n + 1), 50);
     return () => clearInterval(timer);
   }, [run]);
-}
-
-function Tiles<T extends string | number>({ label, items, value, onChange }: { label: string; items: { key: T; title: string; note?: string }[]; value: T; onChange: (key: T) => void }) {
-  return (
-    <fieldset className="tiles">
-      <legend>{label}</legend>
-      {items.map(({ key, title, note }) => (
-        <label key={key}>
-          <input type="radio" name={label} checked={key === value} onChange={() => onChange(key)} />
-          <span>{title}{note && <small>{note}</small>}</span>
-        </label>
-      ))}
-    </fieldset>
-  );
 }
 
 function Stepper({ label, text, less, more }: { label: string; text: string; less?: () => void; more?: () => void }) {
@@ -65,6 +54,20 @@ function Reps({ reps, drop }: { reps: Rep[]; drop: (n: number) => void }) {
     </ol>
   );
 }
+
+// Warm-up moves reuse the race: jogging for the running parts, crouch and rise for the slow ones.
+function drawMove(px: unknown, value: unknown) {
+  const frame = value as { tick: number; since: number };
+  drawRace(px, { ...frame, phase: frame.tick % 32 < 16 ? "marks" : "set", since: frame.since === 99 ? 99 : frame.tick % 16 });
+}
+
+function lastSprint(reps: Rep[]): Body["last"] | undefined {
+  if (!reps.length) return undefined;
+  const days = (Date.now() - Math.max(...reps.map((rep) => Date.parse(rep.started_at)))) / 86_400_000;
+  return days < 2 ? "recent" : days < 7 ? "week" : days < 14 ? "older" : "layoff";
+}
+
+const VIEWS: Record<View, string> = { ask: "How’s the body?", plan: "Today’s plan", moves: "", check: "Quick check", over: "All done!" };
 
 function slowdown(reps: Rep[]) {
   if (reps.length < 2) return "";
@@ -115,6 +118,8 @@ function App() {
     return () => window.removeEventListener("online", load);
   }, [load]);
 
+  const [warming, setWarming] = useState<View>();
+  const [move, setMove] = useState<Step["kind"]>();
   const session = useSession((distance) => bests.get(distance));
   const { phase, reps } = session;
   useEffect(() => { if (phase === "off" || phase === "done") void load(); }, [phase, load]);
@@ -127,17 +132,23 @@ function App() {
   };
   const left = Math.max(0, Math.ceil((session.restUntil - Date.now()) / 1000));
   const best = bests.get(plan.distance);
-  const call = phase === "rest" && session.beaten ? "New best!" : CALLS[phase];
+  const warm = phase === "off" ? warming : undefined;
+  const call = warm === "moves" ? { raise: "Warm up!", move: "Slow and easy", drill: "Tall and light", build: "Build up!" }[move ?? "raise"]
+    : warm ? VIEWS[warm] : phase === "rest" && session.beaten ? "New best!" : CALLS[phase];
+  const running = move === "raise" || move === "build";
 
   return (
     <main data-phase={phase} onPointerDown={phase === "go" ? session.stop : undefined}>
       <h1>Cozy Run</h1>
       <p className="say" role="status">{call}</p>
-      <div className="stage">
-        <PixelCanvas draw={drawRace} frame={{ phase: SCENES[phase], winner: session.beaten ? "fish" : "steak" }} bump={phase} label="A pixel fish and steak in sneakers on a running track" />
-      </div>
+      {warm !== "ask" && warm !== "plan" && <div className="stage">
+        <PixelCanvas draw={move && !running ? drawMove : drawRace} frame={{ phase: running ? "go" : SCENES[phase], winner: session.beaten ? "fish" : "steak" }} bump={`${phase}:${move}`} label="A pixel fish and steak in sneakers on a running track" />
+      </div>}
 
-      {phase === "off" && <>
+      {warm && <Warmup distance={plan.distance} last={lastSprint(history)} view={warm} setView={setWarming} setKind={setMove} onLeave={() => setWarming(undefined)}
+        onSprint={(warmed) => { setWarming(undefined); void session.begin(plan, warmed ? settleFor(plan.distance) : 0); }} />}
+
+      {phase === "off" && !warm && <>
         <Tiles label="Distance" value={plan.distance} onChange={(distance) => choose({ distance })} items={DISTANCES.map((key) => ({ key, title: `${key}m` }))} />
         <Tiles label="Goal" value={plan.goal} onChange={(goal) => choose({ goal })} items={(Object.keys(GOALS) as Goal[]).map((key) => ({ key, ...GOALS[key] }))} />
         <div className="two">
@@ -149,7 +160,7 @@ function App() {
             more={plan.rest < MAX_REST ? () => setPlan({ ...plan, rest: plan.rest + REST_STEP }) : undefined} />
         </div>
         <p className="problem" role="alert">{session.problem}</p>
-        <button type="button" className="key go" onClick={() => void session.begin(plan)}>Start</button>
+        <button type="button" className="key go" onClick={() => setWarming("ask")}>Start</button>
         {best !== undefined && <p className="sub">Your {plan.distance}m best: {seconds(best)}</p>}
         <History reps={history} />
       </>}
@@ -167,7 +178,7 @@ function App() {
 
       {phase === "rest" && <div className="after">
         <p className="count" role="timer">{clock(left)}</p>
-        <p className="sub">Walk back. Sprint {reps.length + 1} of {session.plan?.reps} starts by itself.</p>
+        <p className="sub">{reps.length ? "Walk back." : "Keep moving gently."} Sprint {reps.length + 1} of {session.plan?.reps} starts by itself.</p>
         <Reps reps={reps} drop={session.drop} />
         <div className="two">
           <button type="button" className="key" onClick={session.more}>1 more minute</button>
