@@ -1,6 +1,7 @@
 import AuthenticationServices
 import Combine
 import Network
+import Synchronization
 import WebKit
 import XCTest
 @testable import CozyCommons
@@ -1077,8 +1078,7 @@ final class CozyCommonsTests: XCTestCase {
         // -> load /_commons/complete?code=...).
         let listener = try NWListener(using: .tcp, on: .any)
         let serverQueue = DispatchQueue(label: "cozycommons.tests.cookie-redirect")
-        var observedCompleteCookies: [String] = []
-        let cookieLock = NSLock()
+        let observedCompleteCookies = Mutex<[String]>([])
 
         let portReady = XCTestExpectation(description: "Loopback listener ready")
         listener.stateUpdateHandler = { state in
@@ -1114,8 +1114,8 @@ final class CozyCommonsTests: XCTestCase {
                         "",
                     ].joined(separator: "\r\n")
                 } else if path.hasPrefix("/_commons/complete") {
-                    cookieLock.withLock {
-                        observedCompleteCookies.append(cookieHeader)
+                    observedCompleteCookies.withLock { cookies in
+                        cookies.append(cookieHeader)
                     }
                     let body = "ok"
                     response = [
@@ -1183,7 +1183,7 @@ final class CozyCommonsTests: XCTestCase {
         webView.load(URLRequest(url: loginURL))
         await fulfillment(of: [completeExp], timeout: 10.0)
 
-        let captured = cookieLock.withLock { observedCompleteCookies }
+        let captured = observedCompleteCookies.withLock { $0 }
         XCTAssertEqual(captured.count, 1)
         XCTAssertTrue(
             captured[0].contains("cozy-test-login=state-abc-123"),
