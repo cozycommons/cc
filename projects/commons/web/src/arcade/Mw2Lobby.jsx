@@ -6,6 +6,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { getUrl } from '../api';
+import { playerBase } from './playerOrigin';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { useArcadeLoad } from '../perf/useArcadeLoad.jsx';
 import { rememberGame } from './recentGames';
@@ -18,6 +19,8 @@ import {
 import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
 import {
+  CALLSIGN_EMBLEMS,
+  CALLSIGN_TITLES,
   DEFAULT_BARRACKS,
   DEFAULT_CLASSES,
   defaultMw2Loadout,
@@ -27,9 +30,12 @@ import {
   getRankTitle,
   getRankXpProgress,
   getWeaponCamo,
+  isTetrisAvatarEmblem,
   loadMw2Loadout,
+  makeTetrisAvatarEmblem,
   normalizeMw2Loadout,
   recordLaunchedMatch,
+  sanitizeClanTag,
   saveMw2Loadout,
   sortedKillstreaks,
   summarizeClass,
@@ -48,10 +54,13 @@ import {
 import {
   isMw2SfxEnabled,
   playConfirm,
+  playCountdownTick,
   playEquip,
   playMapCycle,
   playTick,
   setMw2SfxEnabled,
+  startAmbientBed,
+  stopAmbientBed,
 } from './mw2Sfx.js';
 import mapRust from './assets/mw2-map-rust.webp';
 import mapTerminal from './assets/mw2-map-terminal.webp';
@@ -560,6 +569,31 @@ function enrichMap(map) {
   };
 }
 
+const VALID_SYNC_TITLES = new Set(CALLSIGN_TITLES.map((t) => t.id));
+const VALID_SYNC_EMBLEMS = new Set(CALLSIGN_EMBLEMS.map((e) => e.id));
+
+function normalizeMemberCallsign(raw, fallback) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawTitle = raw.title_id ?? raw.titleId;
+  const rawEmblem = raw.emblem_id ?? raw.emblemId;
+  const titleId = VALID_SYNC_TITLES.has(rawTitle) ? rawTitle : fallback.callsign.titleId;
+  const emblemId = (VALID_SYNC_EMBLEMS.has(rawEmblem) || isTetrisAvatarEmblem(rawEmblem))
+    ? rawEmblem
+    : fallback.callsign.emblemId;
+  const clanTag = sanitizeClanTag(raw.clan_tag ?? raw.clanTag ?? '');
+  const prestige = Number.isInteger(raw.prestige)
+    ? Math.max(0, Math.min(10, raw.prestige))
+    : fallback.prestige;
+  const rank = Number.isInteger(raw.rank)
+    ? Math.max(1, Math.min(70, raw.rank))
+    : fallback.rank;
+  return {
+    prestige,
+    rank,
+    callsign: { clanTag, titleId, emblemId },
+  };
+}
+
 function SignalBars({ active = true }) {
   return (
     <span className={`mw2-signal ${active ? 'is-ready' : ''}`} aria-hidden="true">
@@ -704,6 +738,8 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const mouse = useMouse(request, account, 'mw2');
   const { begin: beginLoad, stamp } = useArcadeLoad(session, 'shooter');
   const [meta, setMeta] = useState(null);
+  const [arcadePkg, setArcadePkg] = useState(null);
+  const [arcadePlayer, setArcadePlayer] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [fridgeStatus, setFridgeStatus] = useState(null);
   const [warming, setWarming] = useState(false);
@@ -720,11 +756,13 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const hydratedAccountRef = useRef(account || null);
   const warmedRef = useRef('');
   const sentPlayersRef = useRef(null);
+  const sentCallsignRef = useRef({ code: null, sig: '' });
   const copyTimerRef = useRef(null);
   const focusFrameRef = useRef(null);
   const rootRef = useRef(null);
 
   useEffect(() => () => {
+    stopAmbientBed();
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     if (focusFrameRef.current != null) cancelAnimationFrame(focusFrameRef.current);
   }, []);
@@ -776,10 +814,30 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const toggleSfx = useCallback(() => {
     setSfxEnabled((prev) => {
       const next = setMw2SfxEnabled(!prev);
-      if (next) playTick();
+      if (next) {
+        playTick();
+        startAmbientBed();
+      } else {
+        stopAmbientBed();
+      }
       return next;
     });
   }, []);
+
+  const ensureAmbientOnGesture = useCallback(() => {
+    if (sfxEnabled) startAmbientBed();
+  }, [sfxEnabled]);
+
+  const avatarBase = arcadePkg?.avatar_base ? playerBase() + arcadePkg.avatar_base : null;
+  const tetrisAvatars = useMemo(
+    () => (Array.isArray(arcadePkg?.avatars)
+      ? arcadePkg.avatars.filter((f) => Boolean(makeTetrisAvatarEmblem(f)))
+      : []),
+    [arcadePkg],
+  );
+  const arcadeProfileAvatar = typeof arcadePlayer?.avatar === 'string' && makeTetrisAvatarEmblem(arcadePlayer.avatar)
+    ? arcadePlayer.avatar.trim()
+    : '';
 
   const enrichedMaps = useMemo(() => rules.maps.map(enrichMap), [rules.maps]);
 
@@ -869,6 +927,39 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
 
   useEffect(() => {
     if (!account) {
+      setArcadePkg(null);
+      setArcadePlayer(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.all([
+      request('package', 'GET', undefined, signal).catch(() => null),
+      request('player', 'GET', undefined, signal).catch(() => null),
+    ]).then(([pkg, player]) => {
+      if (signal.aborted) return;
+      setArcadePkg(pkg && typeof pkg === 'object' ? pkg : null);
+      setArcadePlayer(player && typeof player === 'object' ? player : null);
+    });
+    return () => controller.abort();
+  }, [account, request]);
+
+  useEffect(() => {
+    if (!account || hydratedAccountRef.current !== account) return;
+    if (!avatarBase || !arcadeProfileAvatar) return;
+    const defaultTf = makeTetrisAvatarEmblem(arcadeProfileAvatar);
+    if (!defaultTf) return;
+    updateLoadout((prev) => {
+      if (prev.callsign?.emblemCustomized || prev.callsign?.emblemId === defaultTf) return prev;
+      return {
+        ...prev,
+        callsign: { ...prev.callsign, emblemId: defaultTf, emblemCustomized: false },
+      };
+    });
+  }, [account, avatarBase, arcadeProfileAvatar, updateLoadout]);
+
+  useEffect(() => {
+    if (!account) {
       setFridgeStatus(null);
       return undefined;
     }
@@ -899,6 +990,49 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const joinedCode = me && room.code === code ? code : null;
   const readReservedPlayers = useEffectEvent(() => me?.local_players ?? 1);
   useEffect(() => () => { sentPlayersRef.current = null; }, [joinedCode]);
+
+  const myCallsignPayload = useMemo(() => {
+    const b = loadout.barracks || DEFAULT_BARRACKS;
+    return {
+      title_id: loadout.callsign.titleId,
+      emblem_id: loadout.callsign.emblemId,
+      clan_tag: loadout.callsign.clanTag,
+      prestige: b.prestige,
+      rank: b.rank,
+    };
+  }, [
+    loadout.callsign.titleId,
+    loadout.callsign.emblemId,
+    loadout.callsign.clanTag,
+    loadout.barracks,
+  ]);
+
+  useEffect(() => {
+    if (!joinedCode) {
+      sentCallsignRef.current = { code: null, sig: '' };
+      return undefined;
+    }
+    const sig = JSON.stringify(myCallsignPayload);
+    if (sentCallsignRef.current.code === joinedCode && sentCallsignRef.current.sig === sig) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      if (sentCallsignRef.current.code === joinedCode && sentCallsignRef.current.sig === sig) return;
+      sentCallsignRef.current = { code: joinedCode, sig };
+      request(`mw2/rooms/${encodeURIComponent(joinedCode)}/callsign`, 'PUT', myCallsignPayload)
+        .then((next) => {
+          if (next?.members) {
+            setRoom((prev) => (prev?.code === joinedCode ? { ...prev, members: next.members } : prev));
+          }
+        })
+        .catch(() => {
+          if (sentCallsignRef.current.code === joinedCode && sentCallsignRef.current.sig === sig) {
+            sentCallsignRef.current = { code: joinedCode, sig: '' };
+          }
+        });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [joinedCode, myCallsignPayload, request, setRoom]);
 
   useEffect(() => {
     if (!joinedCode) return;
@@ -975,6 +1109,8 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     || 'Task Force';
 
   const play = () => {
+    stopAmbientBed();
+    playCountdownTick(false);
     playConfirm();
     return run(async (send, signal) => {
     const load = beginLoad('mw2');
@@ -1007,6 +1143,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       if (current.is_host) ops.push(send(`${path}/start`, 'POST').catch(() => {}));
       await Promise.all(ops);
       signal.throwIfAborted();
+      playCountdownTick(true);
       updateLoadout((prev) => recordLaunchedMatch(prev, current.settings.map));
       load.session();
       load.left();
@@ -1124,18 +1261,26 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       ? room.members.map((m, idx) => {
           const isMe = m.user_id === account;
           const peer = peerProfiles[idx % peerProfiles.length];
+          const synced = !isMe ? normalizeMemberCallsign(m.callsign, peer) : null;
+          const resolvedCallsign = isMe ? loadout.callsign : (synced ? synced.callsign : peer.callsign);
+          const resolvedPrestige = isMe ? barracks.prestige : (synced ? synced.prestige : peer.prestige);
+          const resolvedRank = isMe ? barracks.rank : (synced ? synced.rank : peer.rank);
+          const displayName = isMe
+            ? formatTaggedName(m.name, loadout.callsign.clanTag)
+            : (synced ? formatTaggedName(m.name, synced.callsign.clanTag) : m.name);
           return {
             key: m.user_id,
             kind: 'human',
             userId: m.user_id,
             isMe,
+            hasSyncedCallsign: Boolean(synced),
             isHost: Boolean(m.is_host),
             localPlayers: m.local_players || 1,
             rawName: m.name,
-            displayName: isMe ? formatTaggedName(m.name, loadout.callsign.clanTag) : m.name,
-            prestige: isMe ? barracks.prestige : peer.prestige,
-            rank: isMe ? barracks.rank : peer.rank,
-            callsign: isMe ? loadout.callsign : peer.callsign,
+            displayName,
+            prestige: resolvedPrestige,
+            rank: resolvedRank,
+            callsign: resolvedCallsign,
             favoriteClass: isMe ? myClassIntel : peer.favoriteClass,
             stateLabel: m.connected ? 'In Game' : m.ready ? 'Ready' : 'Lobby',
             canModerate: Boolean(room.is_host && !m.is_host),
@@ -1146,6 +1291,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
           kind: 'human',
           userId: account || 'local-host',
           isMe: true,
+          hasSyncedCallsign: true,
           isHost: true,
           localPlayers,
           rawName: sessionDisplayName,
@@ -1217,7 +1363,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     const isBot = entry.kind === 'bot';
     const isSelected = inspectedEntry?.key === entry.key;
     const cardTitle = getCallsignTitle(entry.callsign?.titleId);
-    const hasCardBg = entry.isMe || isBot;
+    const hasCardBg = entry.isMe || entry.hasSyncedCallsign || isBot;
     const cardArt = hasCardBg ? getCallsignCardImage(cardTitle.id) : null;
     const cardClasses = hasCardBg ? `mw2-roster-card mw2-card-theme-${cardTitle.id}` : '';
     const factionClass = faction ? `is-${faction}` : '';
@@ -1250,14 +1396,20 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
               <Mw2PrestigeBadge prestige={entry.prestige} rank={entry.rank} size="sm" />
               <span className="mw2-roster-lv">{entry.rank}</span>
             </span>
-            {(entry.isMe || isBot) && (
+            {hasCardBg && (
               <span className="mw2-roster-emblem" aria-hidden="true">
-                <Mw2Emblem id={entry.callsign?.emblemId} className="mw2-roster-emblem-slot" />
+                <Mw2Emblem
+                  id={entry.callsign?.emblemId}
+                  avatarBase={avatarBase}
+                  className="mw2-roster-emblem-slot"
+                />
               </span>
             )}
             <span className="mw2-roster-name">{entry.displayName}</span>
-            {entry.isMe && (
-              <span className="mw2-badge mw2-badge-card">{activeCallsignTitle.label}</span>
+            {(entry.isMe || entry.hasSyncedCallsign) && (
+              <span className="mw2-badge mw2-badge-card">
+                {entry.isMe ? activeCallsignTitle.label : cardTitle.label}
+              </span>
             )}
             {faction === 'tf141' && <span className="mw2-badge mw2-badge-tf141">TF141</span>}
             {faction === 'spetsnaz' && <span className="mw2-badge mw2-badge-spetsnaz">Spetsnaz</span>}
@@ -1320,7 +1472,11 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const inLobbyShell = Boolean(session && !roomProblem && (!code || room));
 
   return (
-    <main className="halo-lobby-page cod-lobby-page mw2-lobby-page" ref={rootRef}>
+    <main
+      className="halo-lobby-page cod-lobby-page mw2-lobby-page"
+      ref={rootRef}
+      onPointerDown={inLobbyShell ? ensureAmbientOnGesture : undefined}
+    >
       <div className="mw2-stage" aria-hidden="true" data-stage-map={selectedMap.id}>
         <div
           className="mw2-stage-map"
@@ -1430,7 +1586,11 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
             <div className="mw2-workspace">
               <TabsPanel value="lobby" className="mw2-panel">
                 <section className="mw2-callsign-bar" aria-label="Your callsign and loadout">
-                  <Mw2CallsignCard callsign={loadout.callsign} playerName={sessionDisplayName} />
+                  <Mw2CallsignCard
+                    callsign={loadout.callsign}
+                    playerName={sessionDisplayName}
+                    avatarBase={avatarBase}
+                  />
 
                   <div className="mw2-identity-rank" aria-label="Rank and prestige">
                     <Mw2PrestigeBadge prestige={barracks.prestige} rank={barracks.rank} size="md" />
@@ -1598,6 +1758,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                           <Mw2CallsignCard
                             callsign={inspectedEntry.callsign}
                             playerName={inspectedEntry.rawName || inspectedEntry.displayName}
+                            avatarBase={avatarBase}
                           />
                           <div className="mw2-inspector-details">
                             <p className="mw2-inspector-line">
@@ -1861,6 +2022,9 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                   callsign={loadout.callsign}
                   playerName={sessionDisplayName}
                   onChange={handleUpdateCallsign}
+                  avatarBase={avatarBase}
+                  tetrisAvatars={tetrisAvatars}
+                  arcadeProfileAvatar={arcadeProfileAvatar}
                 />
               </TabsPanel>
 

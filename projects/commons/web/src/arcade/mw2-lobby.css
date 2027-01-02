@@ -85,6 +85,11 @@
     transform-origin: center;
     animation: mw2-prestige-spin 18s linear infinite;
   }
+
+  .mw2-emblem-spin {
+    transform-origin: center;
+    animation: mw2-prestige-spin 9s linear infinite;
+  }
 }
 
 .mw2-lobby-page .halo-lobby-bar {
@@ -685,31 +690,49 @@
   box-shadow: 0 0 8px rgba(126, 232, 135, 0.55);
 }
 
-/* Studio-Illustrated 2009 MW2 Calling Card Banner & Forged Metallic Emblem */
-.mw2-callsign-card {
+/* Authentic 2009 MW2 Angled Chamfered Calling Card Title Plate & Emblem */
+.mw2-callsign-card,
+.mw2-callsign-banner {
   --cs-accent: #7ee887;
   position: relative;
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   align-items: stretch;
   min-height: 70px;
-  border: 1px solid rgba(214, 232, 224, 0.34);
-  border-radius: 3px;
+  border: 1px solid rgba(214, 232, 224, 0.44);
+  border-radius: 2px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
   overflow: hidden;
   background-color: #050708;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.68),
-    0 8px 22px rgba(0, 0, 0, 0.62);
+    inset 0 1px 0 rgba(240, 250, 245, 0.34),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.78),
+    inset 0 0 0 1px rgba(176, 198, 188, 0.24),
+    0 8px 22px rgba(0, 0, 0, 0.64);
+}
+
+.mw2-callsign-card::before,
+.mw2-callsign-banner::before,
+.mw2-title-option::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 24%, transparent 46%),
+    linear-gradient(135deg, rgba(230, 242, 236, 0.14) 0%, transparent 32%, transparent 72%, rgba(214, 230, 222, 0.12) 100%);
+  box-shadow: inset 0 0 0 1px rgba(226, 238, 232, 0.22);
 }
 
 .mw2-callsign-card-lg {
   grid-template-columns: 84px minmax(0, 1fr);
   min-height: 92px;
-  border-color: rgba(226, 238, 232, 0.44);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  border-color: rgba(226, 238, 232, 0.52);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(246, 252, 249, 0.38),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.8),
     0 12px 28px rgba(0, 0, 0, 0.68);
 }
 
@@ -732,8 +755,8 @@
   z-index: 1;
   pointer-events: none;
   background:
-    linear-gradient(90deg, rgba(4, 7, 8, 0.9) 0%, rgba(4, 7, 8, 0.74) 44%, rgba(4, 7, 8, 0.28) 78%, rgba(4, 7, 8, 0.12) 100%),
-    linear-gradient(180deg, rgba(4, 7, 8, 0.14) 0%, rgba(4, 7, 8, 0.1) 46%, rgba(4, 7, 8, 0.72) 100%);
+    linear-gradient(90deg, rgba(4, 7, 8, 0.92) 0%, rgba(4, 7, 8, 0.76) 46%, rgba(4, 7, 8, 0.3) 80%, rgba(4, 7, 8, 0.14) 100%),
+    linear-gradient(180deg, rgba(4, 7, 8, 0.18) 0%, rgba(4, 7, 8, 0.12) 44%, rgba(4, 7, 8, 0.76) 100%);
 }
 
 .mw2-card-specular {
@@ -743,22 +766,22 @@
   pointer-events: none;
   background: linear-gradient(
     126deg,
-    rgba(255, 255, 255, 0.18) 0%,
-    rgba(255, 255, 255, 0.05) 22%,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.06) 22%,
     rgba(255, 255, 255, 0) 44%,
     rgba(255, 255, 255, 0) 84%,
-    rgba(255, 255, 255, 0.08) 100%
+    rgba(255, 255, 255, 0.09) 100%
   );
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 
 .mw2-emblem-box {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   display: grid;
   place-items: center;
   background: #050708;
-  border-right: 1px solid rgba(214, 232, 224, 0.3);
+  border-right: 1px solid rgba(214, 232, 224, 0.34);
   box-shadow: 4px 0 14px rgba(0, 0, 0, 0.65);
   padding: 6px;
 }
@@ -779,11 +802,23 @@
   flex-shrink: 0;
 }
 
+.mw2-emblem-pixel-slot {
+  background: radial-gradient(circle at 50% 42%, rgba(28, 42, 48, 0.72) 0%, #050708 82%);
+  border-color: rgba(139, 231, 255, 0.36);
+}
+
 .mw2-emblem-img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.mw2-emblem-pixel {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  object-fit: contain;
+  padding: 3px;
 }
 
 .mw2-callsign-card-lg .mw2-emblem-box {
@@ -798,21 +833,26 @@
 
 .mw2-callsign-meta {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 3px;
-  padding: 8px 13px;
+  padding: 8px 14px;
   min-width: 0;
 }
 
 .mw2-callsign-title {
   font: 700 15.5px/1.08 var(--mw2-display);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: #ffffff;
-  text-shadow: 0 1px 2px #000000, 0 2px 10px rgba(0, 0, 0, 0.98);
+  text-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.96),
+    1px -1px 0 rgba(0, 0, 0, 0.96),
+    -1px 1px 0 rgba(0, 0, 0, 0.96),
+    1px 1px 0 rgba(0, 0, 0, 0.96),
+    0 2px 10px rgba(0, 0, 0, 0.98);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -820,14 +860,19 @@
 
 .mw2-callsign-card-lg .mw2-callsign-title {
   font-size: 20px;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
 }
 
 .mw2-callsign-player {
   font: 700 14.5px/1.15 var(--cod-title);
   letter-spacing: 0.04em;
   color: var(--cs-accent);
-  text-shadow: 0 1px 2px #000000, 0 2px 8px rgba(0, 0, 0, 0.98);
+  text-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.96),
+    1px -1px 0 rgba(0, 0, 0, 0.96),
+    -1px 1px 0 rgba(0, 0, 0, 0.96),
+    1px 1px 0 rgba(0, 0, 0, 0.96),
+    0 2px 8px rgba(0, 0, 0, 0.98);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -926,6 +971,26 @@
 :is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-tetris-friends {
   --cs-accent: #8be7ff;
   background-color: #0c0a1d;
+}
+
+:is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-joint-ops {
+  --cs-accent: #8ef58a;
+  background-color: #09150b;
+}
+
+:is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-blunt-trauma {
+  --cs-accent: #f7c774;
+  background-color: #16100a;
+}
+
+:is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-gold-deagle {
+  --cs-accent: #ffe07d;
+  background-color: #161106;
+}
+
+:is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-spinning-10th {
+  --cs-accent: #ffe694;
+  background-color: #151005;
 }
 
 .mw2-loadout-strip {
@@ -2607,11 +2672,11 @@
 
 .mw2-perk-card {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr);
   align-items: start;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  min-height: 58px;
+  min-height: 62px;
   padding: 7px 9px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-left: 3px solid var(--perk-color);
@@ -2623,22 +2688,36 @@
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
-.mw2-perk-icon-box {
-  display: grid;
+.mw2-perk-badge-slot {
+  display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(5, 9, 9, 0.92);
-  color: var(--perk-color);
+  width: 40px;
+  height: 40px;
+  border-radius: 3px;
+  border: 1px solid rgba(214, 228, 220, 0.26);
+  background: #050708;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 2px 6px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  flex-shrink: 0;
   margin-top: 1px;
 }
 
-.mw2-perk-svg {
-  width: 18px;
-  height: 18px;
+.mw2-perk-badge-slot.is-pro {
+  border-color: var(--perk-color);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 0 12px var(--perk-bg),
+    0 0 0 1px var(--perk-color);
+}
+
+.mw2-perk-badge-img {
   display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .mw2-perk-text {
@@ -2991,42 +3070,52 @@
   justify-content: flex-start;
   aspect-ratio: 3 / 1;
   min-height: 68px;
-  padding: 8px 11px;
-  border: 1px solid rgba(214, 232, 224, 0.34);
-  border-radius: 3px;
+  padding: 8px 12px;
+  border: 1px solid rgba(214, 232, 224, 0.42);
+  border-radius: 2px;
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
   background-color: #050708;
   color: #ffffff;
   font: 700 13.5px/1.1 var(--mw2-display);
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
-    0 5px 14px rgba(0, 0, 0, 0.52);
+    inset 0 1px 0 rgba(242, 250, 246, 0.3),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 5px 14px rgba(0, 0, 0, 0.56);
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mw2-title-option:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--mw2-green), 0 0 14px rgba(126, 232, 135, 0.45);
 }
 
 .mw2-title-option .mw2-card-scrim {
   background:
-    linear-gradient(90deg, rgba(4, 7, 8, 0.88) 0%, rgba(4, 7, 8, 0.54) 48%, rgba(4, 7, 8, 0.1) 82%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, rgba(4, 7, 8, 0.12) 42%, rgba(4, 7, 8, 0.84) 100%);
+    linear-gradient(90deg, rgba(4, 7, 8, 0.9) 0%, rgba(4, 7, 8, 0.58) 50%, rgba(4, 7, 8, 0.14) 84%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, rgba(4, 7, 8, 0.14) 40%, rgba(4, 7, 8, 0.86) 100%);
 }
 
 .mw2-title-label {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   max-width: 100%;
   color: #ffffff;
-  text-shadow: 0 1px 2px #000000, 0 2px 10px rgba(0, 0, 0, 0.98);
+  text-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.96),
+    1px -1px 0 rgba(0, 0, 0, 0.96),
+    -1px 1px 0 rgba(0, 0, 0, 0.96),
+    1px 1px 0 rgba(0, 0, 0, 0.96),
+    0 2px 10px rgba(0, 0, 0, 0.98);
   white-space: normal;
   text-wrap: balance;
 }
 
 .mw2-title-option:hover {
-  border-color: rgba(166, 247, 173, 0.78);
+  border-color: rgba(166, 247, 173, 0.82);
 }
 
 .mw2-title-option:hover .mw2-card-art {
@@ -3036,14 +3125,81 @@
 .mw2-title-option[aria-pressed="true"] {
   border: 2px solid var(--mw2-green);
   box-shadow:
-    0 0 18px rgba(126, 232, 135, 0.38),
-    inset 0 0 0 1px rgba(166, 247, 173, 0.45);
+    0 0 18px rgba(126, 232, 135, 0.4),
+    inset 0 0 0 2px rgba(166, 247, 173, 0.52);
+}
+
+.mw2-emblem-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.mw2-emblem-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mw2-emblem-tab {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid rgba(146, 202, 158, 0.3);
+  border-radius: 2px;
+  background: rgba(8, 13, 12, 0.92);
+  color: var(--mw2-soft);
+  font: 700 12.5px/1 var(--cod-title);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.mw2-emblem-tab:hover {
+  border-color: rgba(126, 232, 135, 0.65);
+  color: #ffffff;
+}
+
+.mw2-emblem-tab[aria-pressed="true"] {
+  border-color: var(--mw2-green);
+  background: var(--mw2-green);
+  color: var(--mw2-green-ink);
 }
 
 .mw2-emblems-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr));
   gap: 9px;
+}
+
+.mw2-tetris-avatars-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 96px), 1fr));
+}
+
+.mw2-tetris-avatar-option.is-arcade-profile {
+  border-color: rgba(139, 231, 255, 0.56);
+  background: linear-gradient(180deg, rgba(24, 52, 66, 0.42) 0%, rgba(7, 11, 13, 0.94) 100%);
+}
+
+.mw2-tetris-avatar-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.mw2-arcade-avatar-pill {
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid rgba(139, 231, 255, 0.55);
+  background: rgba(10, 28, 38, 0.94);
+  color: #9beeff;
+  font: 700 9.5px/1.2 var(--mw2-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .mw2-emblem-option {
@@ -3453,6 +3609,7 @@
     .mw2-perk-card,
     .mw2-streak-card,
     .mw2-title-option,
+    .mw2-emblem-tab,
     .mw2-emblem-option,
     .mw2-play-inline-btn,
     .mw2-map-cycle-btn,
@@ -3488,7 +3645,8 @@
     animation: none;
   }
 
-  .mw2-prestige-10 .mw2-prestige-spin-ring {
+  .mw2-prestige-10 .mw2-prestige-spin-ring,
+  .mw2-emblem-spin {
     animation: none;
   }
 }

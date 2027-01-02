@@ -626,3 +626,101 @@ def test_legacy_fridge_maps_ignores_x360_mw2_labels_and_keeps_legacy_pc_labels()
     found = list_fridge_maps(req, "alice", "mw2")
     assert sorted(found.keys()) == ["mp_dome.ff", "mp_terminal.ff"]
     assert {asset.library_label for asset in found.values()} == {"mw2-iw5-mp-3maps", "mw2-2009-maps-16"}
+
+
+def test_mw2_room_callsign_sync_and_validation():
+    env = _make_env()
+
+    # Host creates a room with an initial callsign (lowercase clan tag normalizes uppercase).
+    created = env.as_user("alice").post(
+        "/arcade/mw2/rooms",
+        json={
+            "map": "mp_rust",
+            "callsign": {
+                "title_id": "spinning-10th",
+                "emblem_id": "spinning-10th",
+                "clan_tag": "cozy",
+                "prestige": 10,
+                "rank": 70,
+            },
+        },
+    )
+    assert created.status_code == 200
+    room = created.json()
+    code = room["code"]
+    assert room["members"][0]["callsign"] == {
+        "title_id": "spinning-10th",
+        "emblem_id": "spinning-10th",
+        "clan_tag": "COZY",
+        "prestige": 10,
+        "rank": 70,
+    }
+
+    # Body-less join still works cleanly.
+    joined_empty = env.as_user("bob").post(f"/arcade/mw2/rooms/{code}/join")
+    assert joined_empty.status_code == 200
+
+    # Guest syncs a real Tetris Friends pixel avatar callsign via PUT /callsign.
+    guest_put = env.as_user("bob").put(
+        f"/arcade/mw2/rooms/{code}/callsign",
+        json={
+            "title_id": "tetris-friends",
+            "emblem_id": "tf:12.gif",
+            "clan_tag": "tf14",
+            "prestige": 4,
+            "rank": 55,
+        },
+    )
+    assert guest_put.status_code == 200
+
+    # Host and guest both see each other's synced callsigns in GET /rooms/{code}.
+    host_view = env.as_user("alice").get(f"/arcade/mw2/rooms/{code}").json()
+    by_user = {m["user_id"]: m["callsign"] for m in host_view["members"]}
+    assert by_user["alice"] == {
+        "title_id": "spinning-10th",
+        "emblem_id": "spinning-10th",
+        "clan_tag": "COZY",
+        "prestige": 10,
+        "rank": 70,
+    }
+    assert by_user["bob"] == {
+        "title_id": "tetris-friends",
+        "emblem_id": "tf:12.gif",
+        "clan_tag": "TF14",
+        "prestige": 4,
+        "rank": 55,
+    }
+
+    guest_view = env.as_user("bob").get(f"/arcade/mw2/rooms/{code}").json()
+    guest_by_user = {m["user_id"]: m["callsign"] for m in guest_view["members"]}
+    assert guest_by_user == by_user
+
+    # Non-member PUT /callsign is rejected by _require_member (403); unknown room returns 404.
+    non_member = env.as_user("cara").put(
+        f"/arcade/mw2/rooms/{code}/callsign",
+        json={"title_id": "task-force", "emblem_id": "skull", "clan_tag": "141", "prestige": 0, "rank": 70},
+    )
+    assert non_member.status_code == 403
+    missing_room = env.as_user("cara").put(
+        "/arcade/mw2/rooms/mw2-dead00/callsign",
+        json={"title_id": "task-force", "emblem_id": "skull", "clan_tag": "141", "prestige": 0, "rank": 70},
+    )
+    assert missing_room.status_code == 404
+
+    # Invalid / path-traversal / XSS emblem_id, extra keys, and out-of-range prestige/rank return 422.
+    bad_payloads = [
+        {"emblem_id": "tf:../x.gif"},
+        {"emblem_id": "tf:0.gif"},
+        {"emblem_id": "tf:1000.gif"},
+        {"emblem_id": "<script>"},
+        {"title_id": "../bad"},
+        {"clan_tag": "ABCDE"},
+        {"prestige": 11},
+        {"prestige": -1},
+        {"rank": 0},
+        {"rank": 71},
+        {"title_id": "task-force", "extra_key": "nope"},
+    ]
+    for bad in bad_payloads:
+        resp = env.as_user("alice").put(f"/arcade/mw2/rooms/{code}/callsign", json=bad)
+        assert resp.status_code == 422, bad

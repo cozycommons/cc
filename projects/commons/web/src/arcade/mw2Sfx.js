@@ -1,6 +1,7 @@
 const SFX_KEY = 'arcade.mw2.sfx.v1';
 
 let audioCtx = null;
+let ambientBed = null;
 
 export function isMw2SfxEnabled() {
   try {
@@ -17,6 +18,7 @@ export function setMw2SfxEnabled(enabled) {
   } catch {
     /* private window */
   }
+  if (!next) stopAmbientBed();
   return next;
 }
 
@@ -181,5 +183,117 @@ export function playPrestige() {
     });
   } catch {
     /* headless or blocked autoplay */
+  }
+}
+
+export function playCountdownTick(isFinal = false) {
+  if (!isMw2SfxEnabled()) return;
+  try {
+    const ctx = getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (isFinal) {
+      const lock = ctx.createOscillator();
+      const lockGain = ctx.createGain();
+      lock.type = 'triangle';
+      lock.frequency.setValueAtTime(880, now);
+      lock.frequency.setValueAtTime(1318.5, now + 0.065);
+      lockGain.gain.setValueAtTime(0.055, now);
+      lockGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+      lock.connect(lockGain);
+      lockGain.connect(ctx.destination);
+      lock.start(now);
+      lock.stop(now + 0.25);
+
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(135, now);
+      sub.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+      subGain.gain.setValueAtTime(0.075, now);
+      subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+      sub.connect(subGain);
+      subGain.connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.18);
+      return;
+    }
+
+    const tick = ctx.createOscillator();
+    const tickGain = ctx.createGain();
+    tick.type = 'triangle';
+    tick.frequency.setValueAtTime(1046.5, now);
+    tick.frequency.exponentialRampToValueAtTime(784, now + 0.048);
+    tickGain.gain.setValueAtTime(0.048, now);
+    tickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    tick.connect(tickGain);
+    tickGain.connect(ctx.destination);
+    tick.start(now);
+    tick.stop(now + 0.06);
+  } catch {
+    /* headless or blocked autoplay */
+  }
+}
+
+export function startAmbientBed() {
+  if (!isMw2SfxEnabled()) return false;
+  if (ambientBed) return true;
+  try {
+    const ctx = getContext();
+    if (!ctx) return false;
+    const now = ctx.currentTime;
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const masterGain = ctx.createGain();
+
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(55, now);
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(55.45, now);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(220, now);
+    filter.Q.setValueAtTime(0.8, now);
+
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(0.014, now + 1.2);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    osc1.start(now);
+    osc2.start(now);
+
+    ambientBed = { ctx, osc1, osc2, filter, masterGain };
+    return true;
+  } catch {
+    ambientBed = null;
+    return false;
+  }
+}
+
+export function stopAmbientBed() {
+  const bed = ambientBed;
+  ambientBed = null;
+  if (!bed) return;
+  try {
+    const now = bed.ctx.currentTime;
+    const gainParam = bed.masterGain.gain;
+    gainParam.cancelScheduledValues?.(now);
+    const current = Math.max(0.0001, Number.isFinite(gainParam.value) ? gainParam.value : 0.014);
+    gainParam.setValueAtTime(current, now);
+    gainParam.exponentialRampToValueAtTime(0.0001, now + 0.35);
+    bed.osc1.stop(now + 0.37);
+    bed.osc2.stop(now + 0.37);
+  } catch {
+    try {
+      bed.osc1.stop();
+      bed.osc2.stop();
+    } catch {
+      /* already stopped */
+    }
   }
 }

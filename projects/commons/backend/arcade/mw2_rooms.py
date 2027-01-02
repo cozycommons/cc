@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 import os
+import re
 import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -11,7 +12,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from commons_account.routes import current_user
 from .bo1_relay import Bo1Peer, Bo1Relay, Bo1RelayLimits
@@ -143,6 +144,7 @@ class Mw2Member:
     local_players: int = 1
     relay_connected: bool = False
     peer_ip: int | None = None
+    callsign: dict[str, Any] | None = None
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
     loading_until: float = 0.0
@@ -246,6 +248,7 @@ class Mw2RoomHub(BaseRoomHub):
                     "is_host": m.user_id == room.host_user_id,
                     "connected": m.relay_connected,
                     "ip": ip_text(m.peer_ip) if m.peer_ip is not None else None,
+                    "callsign": m.callsign,
                 }
                 for m in members
             ],
@@ -256,7 +259,15 @@ class Mw2RoomHub(BaseRoomHub):
         rooms = sorted(self.rooms.values(), key=lambda r: r.created_at, reverse=True)
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
 
-    def create(self, *, user_id: str, name: str, settings: Mw2Settings, local_players: int = 1) -> dict[str, Any]:
+    def create(
+        self,
+        *,
+        user_id: str,
+        name: str,
+        settings: Mw2Settings,
+        local_players: int = 1,
+        callsign: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         validate_settings(settings)
         if not 1 <= local_players <= 4:
             raise HTTPException(400, "Local players must be between 1 and 4.")
@@ -272,6 +283,7 @@ class Mw2RoomHub(BaseRoomHub):
             seat_octet=1,
             ready=True,
             local_players=local_players,
+            callsign=dict(callsign) if callsign is not None else None,
             joined_at=now,
             last_seen_at=now,
         )
@@ -290,7 +302,15 @@ class Mw2RoomHub(BaseRoomHub):
                 return candidate
         raise HTTPException(409, "This Modern Warfare 2 room is full.")
 
-    def join(self, code: str, *, user_id: str, name: str, rejoin: bool = False) -> dict[str, Any]:
+    def join(
+        self,
+        code: str,
+        *,
+        user_id: str,
+        name: str,
+        rejoin: bool = False,
+        callsign: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         room = self._room(code)
         now = self.clock()
         if user_id in room.banned:
@@ -316,11 +336,14 @@ class Mw2RoomHub(BaseRoomHub):
                 name=name,
                 seat_octet=seat_octet,
                 membership_seq=seq,
+                callsign=dict(callsign) if callsign is not None else None,
                 joined_at=now,
                 last_seen_at=now,
             )
             room.members[user_id] = member
             room.kicked.pop(user_id, None)
+        elif callsign is not None:
+            member.callsign = dict(callsign)
         member.name = name or member.name
         member.last_seen_at = now
         room.touched_at = now
@@ -392,6 +415,15 @@ class Mw2RoomHub(BaseRoomHub):
             member.local_players = local_players
         if ready is not None:
             member.ready = ready
+        now = self.clock()
+        member.last_seen_at = now
+        self._touch(room, now)
+        return self.serialize(room, viewer_user_id=user_id)
+
+    def set_callsign(self, code: str, *, user_id: str, callsign: dict[str, Any]) -> dict[str, Any]:
+        room = self._room(code)
+        member = self._require_member(room, user_id)
+        member.callsign = dict(callsign)
         now = self.clock()
         member.last_seen_at = now
         self._touch(room, now)
@@ -532,6 +564,29 @@ def _checked_code(code: str) -> str:
     return checked_code(code, Mw2RoomHub.label)
 
 
+class Mw2CallsignRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title_id: str = Field(default="task-force", pattern=r"^[a-z0-9-]{1,32}$")
+    emblem_id: str = Field(default="skull", pattern=r"^([a-z0-9-]{1,32}|tf:[1-9][0-9]{0,2}\.gif)$")
+    clan_tag: str = Field(default="", max_length=4)
+    prestige: int = Field(default=0, ge=0, le=10)
+    rank: int = Field(default=70, ge=1, le=70)
+
+    @field_validator("clan_tag")
+    @classmethod
+    def _normalize_clan_tag(cls, value: str) -> str:
+        return re.sub(r"[^A-Z0-9]", "", value.upper())[:4]
+
+    def normalized(self) -> dict[str, Any]:
+        return {
+            "title_id": self.title_id,
+            "emblem_id": self.emblem_id,
+            "clan_tag": self.clan_tag,
+            "prestige": self.prestige,
+            "rank": self.rank,
+        }
+
+
 class CreateMw2RoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     map: str = DEFAULT_MAP
@@ -540,6 +595,7 @@ class CreateMw2RoomRequest(BaseModel):
     bots: int = Field(default=DEFAULT_BOTS, ge=0, le=MAX_BOTS)
     bot_difficulty: str = DEFAULT_BOT_DIFFICULTY
     local_players: int = Field(default=1, ge=1, le=4)
+    callsign: Mw2CallsignRequest | None = None
 
     def settings(self) -> Mw2Settings:
         settings = Mw2Settings(
@@ -551,6 +607,11 @@ class CreateMw2RoomRequest(BaseModel):
         )
         validate_settings(settings)
         return settings
+
+
+class JoinMw2RoomRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    callsign: Mw2CallsignRequest | None = None
 
 
 class UpdateMw2RoomRequest(BaseModel):
@@ -613,7 +674,13 @@ async def create_mw2_room(
 ):
     req = payload or CreateMw2RoomRequest()
     name = await display_name(state, str(user.id), "Soldier")
-    return hub.create(user_id=str(user.id), name=name, settings=req.settings(), local_players=req.local_players)
+    return hub.create(
+        user_id=str(user.id),
+        name=name,
+        settings=req.settings(),
+        local_players=req.local_players,
+        callsign=req.callsign.normalized() if req.callsign is not None else None,
+    )
 
 
 @router.get("/rooms/{code}")
@@ -653,13 +720,15 @@ async def get_mw2_room(
 @router.post("/rooms/{code}/join")
 async def rejoin_mw2_room(
     code: str,
+    payload: JoinMw2RoomRequest | None = None,
     user=Depends(current_user),
     state: Store = Depends(room_store),
     hub: Mw2RoomHub = Depends(mw2_hub),
 ):
     _checked_code(code)
     name = await display_name(state, str(user.id), "Soldier")
-    return hub.join(code, user_id=str(user.id), name=name, rejoin=True)
+    callsign = payload.callsign.normalized() if payload is not None and payload.callsign is not None else None
+    return hub.join(code, user_id=str(user.id), name=name, rejoin=True, callsign=callsign)
 
 
 def _relay_ticket_user(code: str, request: Request) -> str:
@@ -731,6 +800,20 @@ async def ready_mw2_room(
         user_id=str(user.id),
         ready=payload.ready,
         local_players=payload.local_players,
+    )
+
+
+@router.put("/rooms/{code}/callsign")
+async def update_mw2_callsign(
+    code: str,
+    payload: Mw2CallsignRequest,
+    user=Depends(current_user),
+    hub: Mw2RoomHub = Depends(mw2_hub),
+):
+    return hub.set_callsign(
+        _checked_code(code),
+        user_id=str(user.id),
+        callsign=payload.normalized(),
     )
 
 
